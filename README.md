@@ -10,6 +10,10 @@
 - **분석 완료 프레임 PNG 저장:** 부품을 기록할 때마다 그 프레임을 사진으로 남긴다.
 - **결과 화면:** CSV 표의 defect 열 옆에 사진을 보여 주고, type·defect 조건으로 조회하며, 종류별 결함 누적 막대그래프를 그린다.
 
+> **코드 구조와 UML** (모듈끼리 무엇을 주고받는지, 한 프레임 처리 순서, 추적 상태, 판정 흐름)은
+> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 에 그림과 함께 정리했다. 코드를 처음 읽는다면 그 문서의
+> 12절 "코드 읽는 순서 추천"부터 보면 된다.
+
 ---
 
 ## 1. 실행 방법
@@ -107,6 +111,8 @@ miniproject2_gui/
 │  ├─ results_data.py         CSV 읽기, 조건 거르기, 종류×결함 개수
 │  ├─ images.py               PNG → 화면용 축소 사진
 │  └─ theme.py                글꼴·색·순서
+├─ docs/
+│  └─ ARCHITECTURE.md         코드 구조 안내서 + UML (패키지·클래스·시퀀스·상태·활동 다이어그램)
 ├─ results/                   분석 결과 (CSV, PNG)
 ├─ conveyor_practice.mp4      기본 영상
 └─ README.md

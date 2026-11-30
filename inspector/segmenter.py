@@ -55,7 +55,8 @@ class PartSegmenter:
     # -- 전체 --------------------------------------------------------------
     def detect(self, gray, belt, white_level, mm_per_px):
         """프레임 하나에서 부품 Detection 목록을 만든다."""
-        if mm_per_px is None:
+        # mm/px 없으면 빈 리스트 반환
+        if mm_per_px is None: 
             return []
         px2 = 1.0 / (mm_per_px ** 2)                                   # mm² → px² 변환 계수
         binary, smooth, belt_level = self.binarize(gray, belt, white_level)

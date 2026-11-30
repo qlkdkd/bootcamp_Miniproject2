@@ -33,18 +33,18 @@ class MarkerCalibrator:
         self.white_level = None      # 지금 프레임에서 마커(흰색) 밝기
         self.circle = None           # 화면 표시용 (cx, cy, r)
 
-    def update(self, gray, belt_top):
-        h, w = gray.shape
-        y1 = max(belt_top - self.cfg.belt_margin_px - 2, 10)
-        x0 = w // 2
-        roi = cv2.GaussianBlur(gray[0:y1, x0:w], (3, 3), 0)
-        _, b = cv2.threshold(roi, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        cs, _ = cv2.findContours(b, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    def update(self, gray, belt_top): # gray: 분석할 영상, belt_top: 벨트 부분
+        h, w = gray.shape # 영상 크기
+        y1 = max(belt_top - self.cfg.belt_margin_px - 2, 10) # roi 세로
+        x0 = w // 2 # roi 가로
+        roi = cv2.GaussianBlur(gray[0:y1, x0:w], (3, 3), 0) # 관심 영역
+        _, b = cv2.threshold(roi, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU) # 오츠 이진화
+        cs, _ = cv2.findContours(b, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE) # 관심 물체 테두리 가져오기
         best, best_circ = None, 0.0
         for c in cs:
-            a = cv2.contourArea(c)
-            p = cv2.arcLength(c, True)
-            if a < 200 or p == 0:
+            a = cv2.contourArea(c) # 관심 물체 테두리
+            p = cv2.arcLength(c, True) # 길이 구하기
+            if a < 200 or p == 0: # 테두리 너무 작으면 생략
                 continue
             circ = 4 * math.pi * a / (p * p)
             if circ > best_circ:

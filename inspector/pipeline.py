@@ -52,14 +52,15 @@ def output_paths(video_path, results_root):
       results/<영상이름>/<영상이름>_log.csv
       results/<영상이름>/frames/obj_00001.png ...
     """
-    stem = os.path.splitext(os.path.basename(video_path))[0]
-    out_dir = os.path.join(results_root, stem)
+    stem = os.path.splitext(os.path.basename(video_path))[0] # 결과 분석 파일
+    out_dir = os.path.join(results_root, stem) # 결과 파일이 담긴 폴더
     return os.path.join(out_dir, f"{stem}_log.csv"), os.path.join(out_dir, "frames")
 
 
 def _prepare_frames_dir(frames_dir):
     """사진 폴더를 만들고, 같은 영상을 예전에 분석하며 남긴 obj_*.png 는 지운다 (이번 CSV 와 번호가 섞이지 않게)."""
-    os.makedirs(frames_dir, exist_ok=True)
+    os.makedirs(frames_dir, exist_ok=True) # 프레임 담긴 폴더 생성
+    # 이전에 분석한 같은 영상 프레임 지우기
     for old in glob.glob(os.path.join(frames_dir, "obj_*.png")):
         os.remove(old)
 
@@ -73,44 +74,49 @@ def run_analysis(video_path, csv_path, frames_dir, show=True, sync=True, save_vi
       save_video  : 결과 화면을 mp4 로 저장할 경로 (선택)
     """
     cfg = Config()
+
+    # 분석 비디오 연결
     cap = cv2.VideoCapture(video_path)
+    # 비디오 못열면 종료
     if not cap.isOpened():
         raise FileNotFoundError(f"영상을 열 수 없습니다: {video_path}")
+    # 영상 프레임 가져오기
     fps = cap.get(cv2.CAP_PROP_FPS) or 60.0
     if fps <= 1 or fps > 1000:
         fps = 60.0
-    os.makedirs(os.path.dirname(os.path.abspath(csv_path)), exist_ok=True)
-    _prepare_frames_dir(frames_dir)
+    os.makedirs(os.path.dirname(os.path.abspath(csv_path)), exist_ok=True) # 결과 프레임 담길 폴더 생성
+    _prepare_frames_dir(frames_dir) # 이전에 생성한 폴더 제거
 
-    belt_loc = BeltLocator(cfg)
-    marker = MarkerCalibrator(cfg)
-    seg = PartSegmenter(cfg)
-    counter = CrossingCounter(cfg)
-    logger = CsvLogger(csv_path)
-    renderer = Renderer(cfg)
+    belt_loc = BeltLocator(cfg) # 벨트 찾기
+    marker = MarkerCalibrator(cfg) # 기준 원으로 물체 크기 측정
+    seg = PartSegmenter(cfg) # 물체 검출
+    counter = CrossingCounter(cfg) # 물건 세기
+    logger = CsvLogger(csv_path) # csv에 물건 정보 저장
+    renderer = Renderer(cfg) # 결과화면 만들기
     stats = {k: 0 for k in ("TOTAL", "OK", "NG", "DISC", "WASHER", "BLOCK", "ROD",
-                            "NG_DISC", "NG_WASHER", "NG_BLOCK", "NG_ROD")}
-    recent = deque(maxlen=8)
+                            "NG_DISC", "NG_WASHER", "NG_BLOCK", "NG_ROD")} # 물건 정보 담긴 딕셔너리
+    recent = deque(maxlen=8) # 최근 프레임 저장할 큐
     writer = None
-    win = "Conveyor Inspector (q or close window: finish)"
+    win = "Conveyor Inspector (q or close window: finish)" # 제목
     frame_idx = -1
-    stopped = False
+    stopped = False # 멈춤 여부
     t_next = time.perf_counter()
     try:
         while True:
             ok, frame = cap.read()
             if not ok:
-                break                                                  # 영상 끝
-            frame_idx += 1                                              # 첫 프레임 = 0
+                break   # 영상 끝
+            frame_idx += 1  # 첫 프레임 = 0
             t0 = time.perf_counter()
             # 흑백 영상이므로 1채널 밝기만 쓴다 (OpenCV 시작 교안 3, 색공간 교안 4: 모양·크기·개수는 흑백으로 충분)
+            # 영상이 흑백이면 채널 그대로, 아니면 컬러로 변환
             gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
-            belt_loc.update(gray)
-            belt = belt_loc.band(gray.shape[0])
-            marker.update(gray, belt[0])
-            dets = seg.detect(gray, belt, marker.white_level, marker.mm_per_px)
-            crossed = counter.update(dets)
+            belt_loc.update(gray) # 벨트 상태 업데이트
+            belt = belt_loc.band(gray.shape[0]) # 벨트의 상태
+            marker.update(gray, belt[0]) # 물체 상태 업데이트
+            dets = seg.detect(gray, belt, marker.white_level, marker.mm_per_px) # 물건 정보 저장
+            crossed = counter.update(dets) # 프레임 검출 상태 업데이트
 
             recorded = []                                               # 이번 프레임에 기록한 (track, 결과)
             for t in sorted(crossed, key=lambda t: t.cx, reverse=True):   # 같은 프레임이면 먼저 넘은(더 오른쪽) 순
