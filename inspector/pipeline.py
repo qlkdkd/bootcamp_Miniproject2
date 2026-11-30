@@ -3,19 +3,18 @@
 실시간 분석 파이프라인 모듈  [VIDEO 1, 2, 3, 5]
   - AnalysisResult : 분석 한 번의 결과 요약 (CSV 경로, 사진 폴더, 개수 등)
   - output_paths   : 영상 이름으로 결과 폴더·CSV·사진 폴더 경로를 정한다
-  - run_analysis   : 영상 하나를 처음부터 끝까지 실시간으로 처리한다.
+  - Analyzer       : 영상 하나를 한 프레임씩 분석한다 (step). PyQt 화면이 타이머로 부른다.
+  - run_analysis   : 화면 없이 처음부터 끝까지 분석한다 (--headless, 점검용).
 
-기존 프로젝트(miniproject2)의 conveyor_inspector.py 의 main() 반복문을 그대로 옮겨 함수로 만들었다.
-그래서 GUI 의 '기본 영상 분석', '다른 영상 분석', 실행 인자(--video) 모두 같은 처리 과정을 탄다
+기존 프로젝트(miniproject2)의 conveyor_inspector.py 의 main() 반복문 몸통을 그대로 Analyzer.step() 으로 옮겼다.
+그래서 '기본 영상 분석', '다른 영상 분석', '무작위 영상 분석', 실행 인자(--video) 모두 같은 처리 과정을 탄다
 (추가 요구사항: "영상만 다르고 프로세스는 동일").
 기존에서 달라진 점은 다음뿐이다.
-  1) 부품을 기록할 때마다 그 프레임을 PNG 로 저장 (snapshot.py)          — 추가 요구사항 출력 1
-  2) 영상 창의 X 버튼으로 닫아도 q 와 똑같이 끝냄                           — GUI 로 돌아가기 위해
-  3) 결과를 print 대신 AnalysisResult 로 돌려줌                             — 결과 화면에 넘기기 위해
-  4) [추가 요구사항 3] 영상 파일 대신 source(무작위 영상)를 넣을 수 있고,
-     controller 로 트랙바·마우스·'s' 키 같은 추가 조작을 끼워 넣을 수 있다 (random_session.py).
-     영상 처리 순서는 그대로라서 무작위 영상도 똑같은 과정으로 분석된다.
-  5) 분석이 끝나면 요약(run_info.json)을 CSV 옆에 남긴다 — Dash 결과 화면이 읽는다.
+  1) 부품을 기록할 때마다 그 프레임을 PNG 로 저장 (snapshot.py)                 — 추가 요구사항 출력 1
+  2) 반복문을 step() 으로 나눔: OpenCV 창 대신 PyQt 창이 영상 FPS 에 맞춰 부른다   — 분석 화면을 GUI 안에 넣기 위해
+  3) 결과를 print 대신 AnalysisResult 로 돌려줌                                  — 결과 화면에 넘기기 위해
+  4) [추가 요구사항 3] 영상 파일 대신 source(무작위 영상)를 넣을 수 있다. 처리 순서는 그대로다.
+  5) 분석이 끝나면 요약(run_info.json)을 CSV 옆에 남긴다 — 결과 화면이 '중간에 종료' 등을 보여 준다.
 """
 
 import glob
@@ -48,7 +47,7 @@ class AnalysisResult:
     ok: int
     ng: int
     last_frame: int
-    stopped_by_user: bool      # q 또는 창 닫기로 중간에 끝냈는가
+    stopped_by_user: bool      # q 또는 '분석 끝내기'로 중간에 끝냈는가
 
 
 def output_paths(video_path, results_root):
@@ -87,132 +86,134 @@ def write_run_info(result, extra=None):
     return path
 
 
-def run_analysis(video_path, csv_path, frames_dir, show=True, sync=True, save_video=None, verbose=False,
-                 source=None, controller=None, win_title=None):
+class Analyzer:
     """
-    영상 하나를 실시간으로 분석한다.
-    프레임 반복 구조: 읽기 → 처리 → 기록(CSV+PNG) → 그리기 → 키 입력 (동영상 입출력 교안 1-1)
-      show=False  : 화면 없이 최대 속도로 처리 (점검용)
-      sync=False  : 영상 FPS 에 맞춰 기다리지 않음
-      save_video  : 결과 화면을 mp4 로 저장할 경로 (선택)
+    영상 하나를 '한 프레임씩' 분석하는 객체.
+    기존 메인 반복문의 몸통(읽기 → 처리 → 기록(CSV+PNG) → 그리기)을 step() 하나로 옮겼다.
+      - 화면 없는 분석(run_analysis)은 step() 을 끝까지 반복해서 부른다.
+      - PyQt 화면은 타이머로 영상 FPS 에 맞춰 step() 을 부르고, 돌려받은 화면 이미지를 창 안에 보여 준다.
+    어느 쪽이든 처리 과정은 같다.
+
       source      : 영상 파일 대신 쓸 프레임 공급자 (read/get/release 가 있는 객체, 예: RandomConveyor)
-      controller  : 추가 조작 (None 이면 기존과 똑같이 동작). 있는 메서드만 부른다.
-                      setup(win)                       창을 만든 직후 (트랙바·마우스 등록)
-                      on_frame(frame, frame_idx)       원본 프레임을 읽은 직후 (영상 저장용)
-                      on_key(key, frame_idx) -> bool   키 입력마다, True 면 분석 종료
-                      decorate(view)                   보여 주기 직전에 화면에 글자 더 쓰기
-      win_title   : 분석 창 제목 (None 이면 기본 제목)
+      controller  : on_frame(frame, frame_idx) 가 있으면 원본 프레임을 읽은 직후 부른다 (무작위 영상 저장용)
+      always_view : True 면 매 프레임 화면 이미지를 만든다 (화면에 보여 줄 때). False 면 기록할 때만.
+      save_video  : 결과 화면을 mp4 로 저장할 경로 (선택)
     """
-    cfg = Config()
 
-    # 분석 비디오 연결
-    cap = source if source is not None else cv2.VideoCapture(video_path)
-    # 비디오 못열면 종료
-    if not cap.isOpened():
-        raise FileNotFoundError(f"영상을 열 수 없습니다: {video_path}")
-    # 영상 프레임 가져오기
-    fps = cap.get(cv2.CAP_PROP_FPS) or 60.0
-    if fps <= 1 or fps > 1000:
-        fps = 60.0
-    os.makedirs(os.path.dirname(os.path.abspath(csv_path)), exist_ok=True) # 결과 프레임 담길 폴더 생성
-    _prepare_frames_dir(frames_dir) # 이전에 생성한 폴더 제거
+    def __init__(self, video_path, csv_path, frames_dir, source=None, controller=None, always_view=True,
+                 save_video=None, verbose=False):
+        self.cfg = cfg = Config()
+        self.video_path, self.csv_path, self.frames_dir = video_path, csv_path, frames_dir
+        self.cap = source if source is not None else cv2.VideoCapture(video_path)   # 분석 비디오 연결
+        if not self.cap.isOpened():                                                 # 비디오 못 열면 종료
+            raise FileNotFoundError(f"영상을 열 수 없습니다: {video_path}")
+        fps = self.cap.get(cv2.CAP_PROP_FPS) or 60.0
+        if fps <= 1 or fps > 1000:
+            fps = 60.0
+        self.fps = fps
+        self.frame_count = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)          # 0 이면 끝을 모름(무작위 영상)
+        os.makedirs(os.path.dirname(os.path.abspath(csv_path)), exist_ok=True)
+        _prepare_frames_dir(frames_dir)                                               # 이전 사진 지우기
 
-    belt_loc = BeltLocator(cfg) # 벨트 찾기
-    marker = MarkerCalibrator(cfg) # 기준 원으로 물체 크기 측정
-    seg = PartSegmenter(cfg) # 물체 검출
-    counter = CrossingCounter(cfg) # 물건 세기
-    logger = CsvLogger(csv_path) # csv에 물건 정보 저장
-    renderer = Renderer(cfg) # 결과화면 만들기
-    stats = {k: 0 for k in ("TOTAL", "OK", "NG", "DISC", "WASHER", "BLOCK", "ROD",
-                            "NG_DISC", "NG_WASHER", "NG_BLOCK", "NG_ROD")} # 물건 정보 담긴 딕셔너리
-    recent = deque(maxlen=8) # 최근 프레임 저장할 큐
-    writer = None
-    win = win_title or "Conveyor Inspector (q or close window: finish)" # 제목
-    ctl = controller
-    if show:
-        cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)                 # 창을 먼저 만들어야 트랙바·마우스를 붙일 수 있다
-        if ctl is not None and hasattr(ctl, "setup"):
-            ctl.setup(win)
-    frame_idx = -1
-    stopped = False # 멈춤 여부
-    t_next = time.perf_counter()
+        self.belt_loc = BeltLocator(cfg)          # 벨트 찾기
+        self.marker = MarkerCalibrator(cfg)       # 기준 원으로 px→mm
+        self.seg = PartSegmenter(cfg)             # 부품 검출
+        self.counter = CrossingCounter(cfg)       # 추적·기준선 통과 계수
+        self.logger = CsvLogger(csv_path)         # CSV 기록
+        self.renderer = Renderer(cfg)             # 결과 화면 그리기
+        self.stats = {k: 0 for k in ("TOTAL", "OK", "NG", "DISC", "WASHER", "BLOCK", "ROD",
+                                     "NG_DISC", "NG_WASHER", "NG_BLOCK", "NG_ROD")}
+        self.recent = deque(maxlen=8)             # 최근 기록 (화면 아래 띠)
+        self.ctl = controller
+        self.always_view = always_view
+        self.save_video, self.writer = save_video, None
+        self.verbose = verbose
+        self.frame_idx = -1
+        self.done = False                         # 영상이 끝났는가
+        self.result = None
+
+    def step(self):
+        """
+        한 프레임 처리. 반환: 화면 이미지(BGR, 영상 + 오른쪽 패널 + 아래 띠) 또는 None.
+        영상이 끝나면 self.done = True 가 되고 None 을 돌려준다.
+        """
+        if self.done:
+            return None
+        ok, frame = self.cap.read()
+        if not ok:
+            self.done = True                      # 영상 끝
+            return None
+        self.frame_idx += 1                       # 첫 프레임 = 0
+        frame_idx, fps, cfg = self.frame_idx, self.fps, self.cfg
+        if self.ctl is not None and hasattr(self.ctl, "on_frame"):
+            self.ctl.on_frame(frame, frame_idx)
+        t0 = time.perf_counter()
+        # 흑백 영상이므로 1채널 밝기만 쓴다 (OpenCV 시작 교안 3, 색공간 교안 4: 모양·크기·개수는 흑백으로 충분)
+        gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
+        self.belt_loc.update(gray)                                          # 벨트 위치 갱신
+        belt = self.belt_loc.band(gray.shape[0])
+        self.marker.update(gray, belt[0])                                   # 마커로 px→mm
+        dets = self.seg.detect(gray, belt, self.marker.white_level, self.marker.mm_per_px)   # 부품 검출·측정
+        crossed = self.counter.update(dets)                                 # 추적 → 기준선을 넘은 부품
+
+        recorded = []                                                       # 이번 프레임에 기록한 (track, 결과)
+        for t in sorted(crossed, key=lambda t: t.cx, reverse=True):         # 같은 프레임이면 먼저 넘은(더 오른쪽) 순
+            res = classify(t.samples, self.marker.mm_per_px, cfg)
+            oid = self.logger.write(frame_idx, fps, res)
+            res.update(id=oid, frame=frame_idx, fps=fps)
+            t.result = res
+            self.recent.append(res)
+            self.renderer.flash.append((frame_idx, t.cx, t.cy, oid))
+            recorded.append((t, res))
+            self.stats["TOTAL"] += 1
+            self.stats[res["result"]] += 1
+            self.stats[res["type"]] += 1
+            if res["result"] == "NG":
+                self.stats["NG_" + res["type"]] += 1
+            if self.verbose:
+                print(f"#{oid:3d} f{frame_idx:5d} {res['type']:6s} {res['length_mm']:5.1f} x "
+                      f"{res['width_mm']:5.1f} {res['result']} {res['defect']}")
+        proc_ms = (time.perf_counter() - t0) * 1000
+
+        if not (self.always_view or self.save_video or recorded):
+            return None
+        view = self.renderer.draw(frame, belt, self.marker, self.seg, self.counter, self.stats, frame_idx, fps,
+                                  proc_ms, self.recent)
+        # 분석 완료한 부품의 프레임을 PNG 로 저장 (영상 부분만, 그 부품에 노란 표시)
+        h, w = frame.shape[:2]
+        for t, res in recorded:
+            save_snapshot(view[:h, :w], t.last_det, res, self.frames_dir)
+        if self.save_video:
+            if self.writer is None:
+                self.writer = cv2.VideoWriter(self.save_video, cv2.VideoWriter_fourcc(*"mp4v"), fps,
+                                              (view.shape[1], view.shape[0]))
+            self.writer.write(view)
+        return view
+
+    def finish(self, stopped=False):
+        """파일을 닫고 결과 요약을 만든다 (여러 번 불러도 한 번만 닫음). 반환: AnalysisResult"""
+        if self.result is not None:
+            return self.result
+        self.logger.close()                                                 # 어떤 경우에도 로그 파일 닫기
+        self.cap.release()
+        if self.writer is not None:
+            self.writer.release()
+        self.result = AnalysisResult(video_path=self.video_path, csv_path=self.csv_path,
+                                     frames_dir=self.frames_dir, total=self.stats["TOTAL"], ok=self.stats["OK"],
+                                     ng=self.stats["NG"], last_frame=self.frame_idx,
+                                     stopped_by_user=bool(stopped and not self.done))
+        write_run_info(self.result)
+        return self.result
+
+
+def run_analysis(video_path, csv_path, frames_dir, save_video=None, verbose=False, source=None, controller=None):
+    """화면 없이 영상 하나를 처음부터 끝까지 최대 속도로 분석한다 (--headless, 점검용)."""
+    an = Analyzer(video_path, csv_path, frames_dir, source=source, controller=controller, always_view=False,
+                  save_video=save_video, verbose=verbose)
     try:
-        while True:
-            ok, frame = cap.read()
-            if not ok:
-                break   # 영상 끝
-            frame_idx += 1  # 첫 프레임 = 0
-            if ctl is not None and hasattr(ctl, "on_frame"):
-                ctl.on_frame(frame, frame_idx)
-            t0 = time.perf_counter()
-            # 흑백 영상이므로 1채널 밝기만 쓴다 (OpenCV 시작 교안 3, 색공간 교안 4: 모양·크기·개수는 흑백으로 충분)
-            # 영상이 흑백이면 채널 그대로, 아니면 컬러로 변환
-            gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-
-            belt_loc.update(gray) # 벨트 상태 업데이트
-            belt = belt_loc.band(gray.shape[0]) # 벨트의 상태
-            marker.update(gray, belt[0]) # 물체 상태 업데이트
-            dets = seg.detect(gray, belt, marker.white_level, marker.mm_per_px) # 물건 정보 저장
-            crossed = counter.update(dets) # 프레임 검출 상태 업데이트
-
-            recorded = []                                               # 이번 프레임에 기록한 (track, 결과)
-            for t in sorted(crossed, key=lambda t: t.cx, reverse=True):   # 같은 프레임이면 먼저 넘은(더 오른쪽) 순
-                res = classify(t.samples, marker.mm_per_px, cfg)
-                oid = logger.write(frame_idx, fps, res)
-                res.update(id=oid, frame=frame_idx, fps=fps)
-                t.result = res
-                recent.append(res)
-                renderer.flash.append((frame_idx, t.cx, t.cy, oid))
-                recorded.append((t, res))
-                stats["TOTAL"] += 1
-                stats[res["result"]] += 1
-                stats[res["type"]] += 1
-                if res["result"] == "NG":
-                    stats["NG_" + res["type"]] += 1
-                if verbose:
-                    print(f"#{oid:3d} f{frame_idx:5d} {res['type']:6s} {res['length_mm']:5.1f} x "
-                          f"{res['width_mm']:5.1f} {res['result']} {res['defect']}")
-            proc_ms = (time.perf_counter() - t0) * 1000
-
-            need_view = show or save_video or recorded
-            if not need_view:
-                continue
-            view = renderer.draw(frame, belt, marker, seg, counter, stats, frame_idx, fps, proc_ms, recent)
-            # 분석 완료한 부품의 프레임을 PNG 로 저장 (영상 부분만, 그 부품에 노란 표시)
-            h, w = frame.shape[:2]
-            for t, res in recorded:
-                save_snapshot(view[:h, :w], t.last_det, res, frames_dir)
-            if save_video:
-                if writer is None:
-                    writer = cv2.VideoWriter(save_video, cv2.VideoWriter_fourcc(*"mp4v"), fps,
-                                             (view.shape[1], view.shape[0]))
-                writer.write(view)
-            if not show:
-                continue
-            if ctl is not None and hasattr(ctl, "decorate"):
-                ctl.decorate(view)
-            cv2.imshow(win, view)
-            # 영상 FPS 에 맞춰 재생 (처리 시간만큼 빼고 기다림, 동영상 입출력 교안 2)
-            t_next += 1.0 / fps
-            wait = 1 if not sync else max(1, int((t_next - time.perf_counter()) * 1000))
-            if wait == 1 and sync:
-                t_next = time.perf_counter()
-            key = cv2.waitKey(wait) & 0xFF                               # & 0xFF : 동영상 입출력 교안 5-6
-            if key == ord("q") or cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
-                stopped = True                                          # q 또는 창 닫기
-                break
-            if ctl is not None and hasattr(ctl, "on_key") and ctl.on_key(key, frame_idx):
-                stopped = True
-                break
+        while not an.done:
+            an.step()
     finally:
-        logger.close()                                                  # 어떤 경우에도 로그 파일 닫기
-        cap.release()
-        if writer is not None:
-            writer.release()
-        cv2.destroyAllWindows()
-        cv2.waitKey(1)                                                  # Windows 에서 창이 실제로 닫히게 한 번 돌림
-    result = AnalysisResult(video_path=video_path, csv_path=csv_path, frames_dir=frames_dir,
-                            total=stats["TOTAL"], ok=stats["OK"], ng=stats["NG"],
-                            last_frame=frame_idx, stopped_by_user=stopped)
-    write_run_info(result)
+        result = an.finish()
     return result

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-화면 공통 값 모듈 : 글꼴, 색, 종류·결함의 표시 순서. (Dash 화면과 plotly 그래프가 같이 쓴다)
+화면 공통 값 모듈 : 글꼴, 색, 종류·결함의 표시 순서. (PyQt 화면과 막대그래프가 같이 쓴다)
 
 [결함 색을 정한 방법]
 결함 종류는 '무엇인가(정체)'를 구분하는 색이므로 범주형(categorical) 색을 쓴다.
@@ -32,4 +32,4 @@ OK_INK = "#1f7a1f"           # 표의 OK 글자
 NG_INK = "#c0392b"           # 표의 NG 글자
 ACCENT = "#2a78d6"           # 버튼 강조
 
-FONT_FAMILY = "'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif"
+FONT_FAMILY = "Malgun Gothic"          # 맑은 고딕 (Windows 기본 한글 글꼴)

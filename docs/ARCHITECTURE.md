@@ -27,9 +27,9 @@
 
 ## 1. 한 문단 요약
 
-`main.py` 가 Dash 시작 화면(`gui/app.py`)을 브라우저에 띄운다. 사용자가 영상을 고르면(또는 '무작위 영상 분석'을 누르면)
-`JobManager` 가 분석 프로세스를 띄우고, 그 안에서 `run_analysis()` 가 영상(또는 `RandomConveyor` 가 그리는 무작위 영상)을
-한 프레임씩 읽는다.
+`main.py` 가 PyQt 메인 창(`MainWindow`)을 띄운다. 사용자가 시작 화면에서 영상을 고르면(또는 '무작위 영상 분석'을 누르면)
+`Analyzer` 를 만들고, 분석 화면의 작업 스레드(`AnalysisWorker`)가 `Analyzer.step()` 을 영상 속도에 맞춰 반복해서 부르며
+영상(또는 `RandomConveyor` 가 그리는 무작위 영상)을 한 프레임씩 읽는다.
 프레임마다 영상 처리 부품들이 차례로 일한다.
 
 1. `BeltLocator` 가 벨트 위치를 찾는다.
@@ -38,10 +38,10 @@
 4. `CrossingCounter` 가 부품을 추적하다가 기준선을 넘은 부품을 알려 준다.
 
 넘은 부품은 `classify()` 가 판정하고, `CsvLogger` 가 CSV 한 줄로, `save_snapshot()` 이 PNG 로 남긴다.
-`Renderer` 는 매 프레임 화면을 그린다. 영상이 끝나면 Dash 결과 화면이 CSV 와 PNG 를 다시 읽어
-표·사진·막대그래프로 보여 준다.
+`Renderer` 는 매 프레임 화면을 그리고, 분석 화면이 그것을 창 안에 보여 준다. 영상이 끝나면(또는 `q`)
+같은 창이 결과 화면으로 바뀌어 CSV 와 PNG 를 다시 읽어 표·사진·막대그래프로 보여 준다.
 
-> tkinter 판(버전 2)의 구조는 `v2-gui` 브랜치에 있다. 이 문서는 버전 3(Dash + 무작위 영상)을 설명한다.
+> tkinter 판(버전 2)은 `v2-gui`, Dash 판은 `v3-dash` 브랜치에 있다. 이 문서는 버전 3(PyQt5 + 무작위 영상)을 설명한다.
 
 ---
 
@@ -52,20 +52,20 @@
 
 | 층 | 폴더·파일 | 하는 일 | 비유 |
 |---|---|---|---|
-| ① 화면 층 | `main.py`, `gui/` (Dash) | 사용자 입력 받기, 분석 프로세스 띄우기, 결과 보여 주기 | 매장 카운터 |
-| ② 흐름 층 | `inspector/pipeline.py`, `random_session.py` | 프레임 반복, 부품들을 순서대로 부르기 (무작위 영상은 트랙바·클릭·저장을 끼워 넣음) | 공장 반장 |
+| ① 화면 층 | `main.py`, `gui/` (PyQt5) | 사용자 입력 받기, 분석 화면 재생(작업 스레드), 결과 보여 주기 | 매장 카운터 |
+| ② 흐름 층 | `inspector/pipeline.py`, `random_session.py` | 한 프레임 처리(`Analyzer.step`), 부품들을 순서대로 부르기 (무작위 영상은 원본 기록·저장을 끼워 넣음) | 공장 반장 |
 | ③ 부품 층 | `inspector/` 의 나머지 (+ `random_video.py`) | 벨트 찾기, 검출, 측정, 판정, 기록, 그리기 (+ 무작위 영상 그리기) | 작업자 한 명 한 명 |
 
 ```mermaid
 flowchart TB
     subgraph L1["① 화면 층 (main.py, gui/)"]
         MAIN["main.py"]
-        GUI["Dash 앱 (gui/app.py)<br/>시작 화면 · 결과 화면"]
-        JOB["JobManager<br/>(분석 프로세스)"]
+        GUI["MainWindow<br/>시작 · 분석 · 결과 화면"]
+        WK["AnalysisWorker<br/>(작업 스레드)"]
     end
     subgraph L2["② 흐름 층 (inspector/pipeline.py, random_session.py)"]
-        RUN["run_analysis()"]
-        RND["run_random()<br/>RandomController"]
+        RUN["Analyzer.step()"]
+        RND["start_random()<br/>RandomController"]
     end
     subgraph L3["③ 부품 층 (inspector/)"]
         PARTS["BeltLocator · MarkerCalibrator · PartSegmenter<br/>CrossingCounter · classify · CsvLogger<br/>Renderer · save_snapshot"]
@@ -74,9 +74,10 @@ flowchart TB
     FILES[("results/영상이름/ · random_saves/<br/>CSV + frames/*.png (+ mp4)")]
 
     MAIN --> GUI
-    MAIN -->|"--video / --random 실행 인자"| RUN
-    GUI --> JOB
-    JOB -->|"python main.py --video … / --random"| RUN
+    MAIN -->|"--headless: run_analysis()"| RUN
+    GUI --> WK
+    WK -->|"프레임마다"| RUN
+    WK -->|"트랙바·클릭·s (프레임 사이)"| RND
     RND -->|"source, controller"| RUN
     RND --> RV
     RUN --> PARTS
@@ -265,7 +266,9 @@ classDiagram
 
     class pipeline {
         <<module>>
-        +run_analysis(video, csv, frames_dir, show, sync, ...) AnalysisResult
+        +Analyzer(video, csv, frames_dir, source, controller).step() 화면
+        +Analyzer.finish(stopped) AnalysisResult
+        +run_analysis(video, csv, frames_dir, ...) AnalysisResult
         +output_paths(video, results_root) (csv, frames_dir)
     }
 
@@ -318,54 +321,74 @@ classDiagram
   - `Track` 은 프레임마다 받은 `Detection` 을 `samples` 에 모은다.
 - `<<module>>` 은 클래스가 아니라 **함수 모음 파일**이다. 이해를 돕기 위해 상자로 그렸다.
 
-### 4-2. 화면 (gui, Dash) 과 무작위 영상
+### 4-2. 화면 (gui, PyQt5) 과 무작위 영상
 
 ```mermaid
 classDiagram
     direction LR
 
-    class app {
-        <<module: Dash>>
-        +create_app(root, default_video, ...) Dash
-        -start_page()
-        -results_page(run_id)
-        -start_analysis() 콜백
-        -poll() 콜백
-        -update_results() 콜백
-        -files(rel) /files 주소
+    class MainWindow {
+        <<QMainWindow>>
+        +stack : QStackedWidget
+        +analyze_video(path)
+        +analyze_random()
+        +show_results(run_id)
+        +show_start()
+        +closeEvent() 분석 중이면 파일 닫고 끝냄
     }
 
-    class JobManager {
-        +job : Job
-        +busy() bool
-        +start_video(path, run_id, label)
-        +start_random(run_id)
+    class StartPage {
+        <<QWidget>>
+        +video_chosen(path) 신호
+        +random_chosen() 신호
+        +run_chosen(run_id) 신호
+        +choose_video() 파일 고르기
+        +refresh() 최근 결과
     }
 
-    class Job {
-        +proc : subprocess.Popen
-        +job_id, run_id, label
-        +running : bool
-        +tail() str
+    class AnalysisPage {
+        <<QWidget>>
+        +start(title, an, ctl, conv)
+        +stop(user, wait)
+        +save() s
+        +keyPressEvent() q / s
+        +finished(AnalysisResult) 신호
+    }
+
+    class AnalysisWorker {
+        <<QThread>>
+        +send(명령, 값) 큐에 넣기
+        +latest() (화면, 통계, frame)
+        +run() 분석 반복문
+        +frame_ready / saved / done 신호
+    }
+
+    class VideoView {
+        <<QWidget>>
+        +set_frame(pixmap)
+        +clicked(x, y) 영상 좌표 신호
+    }
+
+    class ResultsPage {
+        <<QWidget>>
+        +show_run(run_id)
+        +apply_filter()
+        +reset_filter()
+        +open_folder()
+        +back() 신호
+    }
+
+    class StackedBarChart {
+        <<QWidget>>
+        +show_data(matrix, types)
+        +paintEvent() QPainter 로 그리기
+        +mouseMoveEvent() 설명 띄우기
     }
 
     class runs {
         <<module>>
         +list_runs(root) list~Run~
         +load_run(root, run_id) Run
-        +run_id_for_csv(root, csv) str
-    }
-
-    class Run {
-        <<dataclass>>
-        +run_id, label
-        +csv_path, frames_dir
-        +info : run_info.json
-    }
-
-    class charts {
-        <<module>>
-        +stacked_bar_figure(matrix, types) Figure
     }
 
     class results_data {
@@ -383,11 +406,9 @@ classDiagram
     }
 
     class RandomController {
-        +setup(win) 트랙바·마우스
-        +on_frame(frame, idx) 영상 기록
-        +on_key(key, idx) s 저장
-        +decorate(view) 안내 글자
-        +save(idx) 폴더 경로
+        +on_frame(frame, idx) 원본 기록
+        +save(idx) (폴더, 부품 수)
+        +finish()
     }
 
     class SegmentRecorder {
@@ -396,86 +417,102 @@ classDiagram
         +concat(segments, out_path)
     }
 
-    app *-- JobManager
-    JobManager o-- Job
-    app ..> runs
-    runs ..> Run
-    app ..> charts
-    app ..> results_data
-    RandomController --> RandomConveyor : 트랙바 값 · 부스러기
+    MainWindow *-- StartPage
+    MainWindow *-- AnalysisPage
+    MainWindow *-- ResultsPage
+    AnalysisPage *-- VideoView
+    AnalysisPage o-- AnalysisWorker
+    AnalysisWorker --> Analyzer : step()
+    AnalysisWorker --> RandomConveyor : 트랙바 값 · 부스러기
+    AnalysisWorker --> RandomController : save()
     RandomController *-- SegmentRecorder
+    ResultsPage *-- StackedBarChart
+    ResultsPage ..> runs
+    ResultsPage ..> results_data
+
+    class Analyzer {
+        <<pipeline>>
+    }
 ```
 
-- `app` 은 클래스가 아니라 **Dash 앱을 만드는 함수와 콜백 모음**이다. 콜백은 "이 입력이 바뀌면 이 출력을 다시 만든다"는 규칙이다.
-  예를 들어 `update_results` 는 run·type·defect 선택이 바뀌면 요약·표·그래프를 다시 만든다.
-- `RandomController` 는 `run_analysis(controller=…)` 로 들어가 메인 반복문의 정해진 자리(창 만든 직후, 프레임 읽은 직후,
-  키 입력, 화면 보여 주기 직전)에서 불린다. 반복문 자체는 영상 파일 분석과 같다.
+- 화면끼리는 서로를 직접 부르지 않고 **신호(signal)** 만 보낸다. 예를 들어 `StartPage` 는 "이 영상을 골랐다"(`video_chosen`)만
+  알리고, 분석을 시작하는 일은 `MainWindow` 가 한다. 그래서 화면 하나를 고쳐도 다른 화면은 건드리지 않아도 된다.
+- `AnalysisWorker` 는 작업 스레드에서 돈다. 메인 스레드(창)와는 **신호와 명령 큐로만** 주고받는다.
+  트랙바·클릭·`s`·`q` 는 큐에 들어갔다가 프레임과 프레임 사이에 처리된다.
 
 ---
 
 ## 5. 프로그램 전체 흐름 (시퀀스 다이어그램)
 
-사용자가 `python main.py` 를 실행해서 결과를 보기까지.
+사용자가 `python main.py` 를 실행해서 결과를 보기까지. 모든 화면은 한 창(`MainWindow`) 안에서 바뀐다.
 
 ```mermaid
 sequenceDiagram
     actor U as 사용자
-    participant B as 브라우저 (Dash 화면)
-    participant D as Dash 서버 (gui/app.py)
-    participant J as 분석 프로세스 (main.py --no-results)
-    participant P as run_analysis()
+    participant S as StartPage
+    participant M as MainWindow
+    participant A as AnalysisPage (메인 스레드)
+    participant W as AnalysisWorker (작업 스레드)
+    participant P as Analyzer
     participant F as results/ · random_saves/
+    participant R as ResultsPage
 
-    U->>D: python main.py
-    D-->>B: 시작 화면 열기
+    U->>M: python main.py
+    M-->>U: 시작 화면
     alt 기본 영상 분석
-        U->>B: 버튼 클릭
+        U->>S: 버튼 클릭
+        S->>M: video_chosen(conveyor_practice.mp4)
     else 다른 영상 분석
-        U->>B: 파일 올리기 또는 경로 입력
-        B->>D: 파일 내용 → uploads/ 에 저장
+        U->>S: 버튼 클릭 → 파일 고르는 창에서 선택
+        S->>M: video_chosen(고른 영상)
     else 무작위 영상 분석
-        U->>B: 버튼 클릭
+        U->>S: 버튼 클릭
+        S->>M: random_chosen()
+        M->>M: start_random() → Analyzer + RandomController + RandomConveyor
     end
-    D->>J: 프로세스 시작 (--video 영상 / --random)
-    J->>P: run_analysis(영상 또는 RandomConveyor)
-    loop 프레임마다 (6절)
+    M->>A: start(Analyzer, …) → 분석 화면으로
+    A->>W: 작업 스레드 시작
+    loop 프레임마다 (6절), 영상 FPS 에 맞춰
+        W->>W: 큐에 쌓인 명령 처리 (트랙바, 클릭, s, q)
+        W->>P: step()
         P->>F: 부품을 기록할 때 CSV 한 줄 + PNG 한 장
-        P-->>U: OpenCV 분석 창 갱신
-        opt 무작위 영상
-            U->>P: 트랙바 / 좌클릭(부스러기) / s(저장)
-            P->>F: s → random_saves/무작위영상_{날짜}/ (.mp4 .csv frames/)
-        end
+        P-->>W: 화면 이미지
+        W-->>A: frame_ready → 창에 그리기, 개수 갱신
     end
-    loop 0.8초마다
-        B->>D: poll (끝났나?)
+    opt 무작위 영상
+        U->>A: 트랙바 / 영상 좌클릭 / s
+        A->>W: 명령 (noise, blur, speed, debris, save)
+        W->>F: s → random_saves/무작위영상_{날짜}/ (.mp4 .csv frames/)
     end
-    Note over P: 영상 끝 / q / 창 닫기
-    P->>F: run_info.json
-    J-->>D: 프로세스 종료
-    D-->>B: 결과 화면 주소로 이동
-    B->>D: update_results(run, type, defect)
-    D->>F: CSV 읽기
-    D-->>B: 표 + 사진(/files/…) + 막대그래프
-    U->>B: type·defect 선택
-    B->>D: update_results → 표·그래프 다시 만들기
+    Note over W: 영상 끝 / q / 분석 끝내기
+    W->>P: finish() → CSV 닫기, run_info.json
+    W-->>A: done(결과)
+    A->>M: finished(결과)
+    M->>R: show_run(결과) → 결과 화면으로
+    R->>F: CSV 읽기, PNG 읽기
+    R-->>U: 표 + 사진 + 막대그래프
+    U->>R: type·defect 선택
+    R->>R: apply_filter() → 표·그래프 다시 그리기
+    U->>R: '시작 화면으로'
+    R->>M: back() → 시작 화면
 ```
 
-`python main.py --video 영상.mp4` 또는 `--random` 으로 실행하면 시작 화면 없이 같은 프로세스에서 바로 분석하고,
-끝나면 Dash 서버를 켜서 결과 화면을 연다.
+`python main.py --video 영상.mp4` 또는 `--random` 으로 실행하면 시작 화면만 건너뛰고 바로 분석 화면에서 시작한다.
+`--headless` 를 붙이면 창 없이 `run_analysis()` 가 `step()` 을 끝까지 반복한다.
 
-**poll 이 "끝남"을 계속 알려 주는 이유:** Dash 는 같은 콜백의 응답이 늦게 도착하면 오래된 응답을 버린다.
-서버가 "끝남"을 딱 한 번만 알려 주면 그 응답이 버려졌을 때 화면이 "분석 중"에 멈춘다(실제로 겪었다).
-그래서 "이 분석은 결과 화면으로 넘겼다"는 표시를 브라우저 쪽(`dcc.Store`)에 두고, 브라우저가 받을 때까지 계속 알려 준다.
+**작업 스레드를 쓰는 이유:** PyQt 는 창을 그리고 입력을 받는 이벤트 반복문이 메인 스레드에서 돈다.
+여기서 분석 `while` 을 돌리면 창이 멈추고, 타이머로 한 프레임씩 부르면 처리(약 10ms) + 그리기가 겹치지 못해
+60fps 를 못 따라간다(실제로 52fps). 작업 스레드에서 분석하고 메인 스레드는 그리기만 하면 둘이 겹쳐서 영상 속도를 따라간다.
 
 ---
 
 ## 6. 한 프레임 처리 (시퀀스 다이어그램)
 
-`run_analysis()` 의 반복문 한 바퀴. **이 그림이 프로그램의 심장**이다.
+`Analyzer.step()` 한 번 = 기존 반복문 한 바퀴. **이 그림이 프로그램의 심장**이다.
 
 ```mermaid
 sequenceDiagram
-    participant P as run_analysis()
+    participant P as Analyzer.step()
     participant B as BeltLocator
     participant K as MarkerCalibrator
     participant G as PartSegmenter
@@ -510,7 +547,7 @@ sequenceDiagram
     loop 이번 프레임에 기록한 부품마다
         P->>N: save_snapshot(영상 부분, det, res)
     end
-    P->>P: imshow + waitKey (FPS 맞춰 기다림, q 확인)
+    Note over P: 화면 이미지를 돌려줌 → 작업 스레드가 창에 넘기고 FPS 맞춰 기다림, 명령(q·s 등) 확인
 ```
 
 **핵심 포인트**
@@ -672,7 +709,7 @@ flowchart TB
 | `csv_logger.py` | `CsvLogger` | `res` → CSV 한 줄 (바로 flush) | 예: 열린 파일, 번호 |
 | `renderer.py` | `Renderer` | 모든 상태 → 화면 이미지 | 예: 기록 순간 강조 목록 |
 | `snapshot.py` | `save_snapshot` 등 | 화면 + Detection + res → PNG 파일 | 아니오 |
-| `pipeline.py` | `run_analysis` | 영상 경로 → `AnalysisResult` (+ CSV, PNG) | 함수 안에서 위 부품들을 만들고 버림 |
+| `pipeline.py` | `Analyzer`, `run_analysis` | 영상 경로(또는 source) → 프레임마다 화면 이미지, 끝나면 `AnalysisResult` (+ CSV, PNG) | **예**: 위 부품들을 만들어 들고 있음 |
 
 **"상태를 갖는다"가 왜 중요한가:** 벨트 위치, 마커 배율, 추적은 **여러 프레임을 기억**하기 때문에 한 프레임이
 깜빡이거나 흔들려도 결과가 튀지 않는다. 반대로 검출(`PartSegmenter`)과 판정(`classify`)은 기억이 없는 함수처럼
@@ -683,21 +720,24 @@ flowchart TB
 | 모듈 | 핵심 | 입력 → 출력 | 상태(기억)를 갖나? |
 |---|---|---|---|
 | `random_video.py` | `RandomConveyor` | 트랙바 값·클릭 → 프레임 (VideoCapture 와 같은 `read()`) | **예**: 벨트 위 부품·부스러기 위치 |
-| `random_session.py` | `RandomController`, `SegmentRecorder`, `run_random` | 키·마우스·프레임 → 저장 폴더 | 예: 영상 조각 목록, 저장 목록 |
+| `random_session.py` | `RandomController`, `SegmentRecorder`, `start_random`, `run_random` | 프레임 → 원본 기록, save → 저장 폴더 | 예: 영상 조각 목록, 저장 목록 |
 
-### gui (Dash 화면)
+### gui (PyQt5 화면)
 
 | 모듈 | 핵심 | 하는 일 |
 |---|---|---|
-| `app.py` | `create_app` | 시작 화면·결과 화면 레이아웃, 콜백(분석 시작, 진행 확인, 결과 갱신, 조건 초기화, 폴더 열기), 사진 주소 |
-| `jobs.py` | `JobManager`, `Job` | 분석을 별도 프로세스로 띄우고, 끝났는지·성공했는지 알려 줌 |
+| `main_window.py` | `MainWindow`, `STYLE` | 세 화면을 한 창에 겹쳐 두고 신호를 받아 바꿈, 분석 중 창을 닫으면 파일을 닫고 끝냄 |
+| `start_page.py` | `StartPage` | 버튼 세 개, 파일 고르기, 최근 결과 목록 |
+| `analysis_page.py` | `AnalysisPage`, `AnalysisWorker`, `VideoView` | 작업 스레드로 실시간 분석·재생, 트랙바·클릭·`s`·`q` 를 명령으로 전달 |
+| `results_page.py` | `ResultsPage`, `PhotoDialog` | 결과 선택 + 조건 선택 + CSV 표(defect 옆 사진) + 그래프, 사진 크게 보기 |
+| `bar_chart.py` | `StackedBarChart` | 종류별 막대, 결함별 세로 누적, 범례, 마우스 올림 설명 (QPainter) |
+| `images.py` | `bgr_to_pixmap`, `load_pixmap` | numpy 이미지·PNG → QPixmap |
 | `runs.py` | `list_runs`, `load_run`, `Run` | `results/`, `random_saves/` 에서 분석 결과 목록 찾기 |
-| `charts.py` | `stacked_bar_figure` | 종류별 막대, 결함별 세로 누적, 범례, 마우스 올림 설명 (plotly) |
 | `results_data.py` | `load_records`, `filter_records`, `count_matrix` | 화면 없이 데이터만 다룸 (CSV 읽기, 거르기, 세기) — 버전 2 그대로 |
-| `theme.py` | 색·순서 | 모든 화면이 같은 색과 순서를 쓰게 함 |
+| `theme.py` | 색·글꼴·순서 | 모든 화면이 같은 색과 순서를 쓰게 함 |
 
-`results_data.py` 는 화면 라이브러리를 전혀 쓰지 않는다. **"데이터 다루기"와 "그리기"를 나눈 것**이라,
-tkinter 에서 Dash 로 바꿀 때 이 파일은 한 줄도 고치지 않았다.
+`results_data.py` 와 `runs.py` 는 화면 라이브러리를 전혀 쓰지 않는다. **"데이터 다루기"와 "그리기"를 나눈 것**이라,
+tkinter → Dash → PyQt 로 화면을 바꿀 때 이 파일들은 고치지 않았다.
 
 ---
 
@@ -705,16 +745,16 @@ tkinter 에서 Dash 로 바꿀 때 이 파일은 한 줄도 고치지 않았다.
 
 처음 읽는다면 아래 순서가 가장 덜 헷갈린다. 위의 그림을 옆에 띄워 두고 읽으면 좋다.
 
-1. **`inspector/pipeline.py` 의 `run_analysis()`** — 6절 그림과 같이 보면서 전체 반복문을 먼저 파악한다.
+1. **`inspector/pipeline.py` 의 `Analyzer.step()`** — 6절 그림과 같이 보면서 한 프레임 처리를 먼저 파악한다.
 2. **`inspector/models.py`** — `Detection`, `Track` 에 어떤 값이 들어 있는지 본다 (10절 표).
 3. **`inspector/config.py`** — 기준값 이름과 주석을 훑는다. 이후 코드에서 `cfg.xxx` 가 나오면 여기서 찾는다.
 4. **`inspector/segmenter.py`** — 7절 그림 순서대로 `binarize → detect → split_touching → measure`.
 5. **`inspector/counter.py`** — 8절 상태 그림을 보며 `update()` 를 읽는다. 짝짓기 → 상승 엣지 → missed 처리.
 6. **`inspector/classifier.py`** — 9절 판정 그림과 코드의 `if/elif` 가 1:1 로 대응한다.
 7. **`inspector/belt.py`, `marker.py`, `geometry.py`** — 짧은 보조 부품들.
-8. **`gui/app.py` → `gui/jobs.py` → `gui/runs.py`** — 5절 그림의 흐름대로.
+8. **`gui/main_window.py` → `gui/start_page.py` → `gui/analysis_page.py` → `gui/results_page.py`** — 5절 그림의 흐름대로.
 9. **`inspector/random_video.py` → `inspector/random_session.py`** — 무작위 영상을 그리는 법, 트랙바·클릭·저장.
-10. **`inspector/renderer.py`, `gui/charts.py`** — 그리기 코드. 동작 이해에는 필수가 아니다.
+10. **`inspector/renderer.py`, `gui/bar_chart.py`** — 그리기 코드. 동작 이해에는 필수가 아니다.
 
 **고치고 싶을 때 어디를 보나**
 
@@ -722,8 +762,8 @@ tkinter 에서 Dash 로 바꿀 때 이 파일은 한 줄도 고치지 않았다.
 |---|---|
 | 기준값(임계값, 면적, 분류 기준) 바꾸기 | `inspector/config.py` 의 `Config` 만 |
 | 새 불량 종류 추가 | `classifier.py` 판정 + `gui/theme.py` 의 `DEFECT_ORDER`, `DEFECT_COLORS` |
-| 조회 조건 추가 (예: result 로 거르기) | `results_data.filter_records()` + `gui/app.py` 의 `results_page()`·`update_results()` |
+| 조회 조건 추가 (예: result 로 거르기) | `results_data.filter_records()` + `gui/results_page.py` 의 선택 상자·`apply_filter()` |
 | 무작위 영상의 부품 비율·불량 비율 | `inspector/random_video.py` 의 `PART_TYPES`, `DEFECT_PROB` |
-| 트랙바 범위·기본값 | `inspector/random_session.py` 의 `TB_NOISE`, `TB_BLUR`, `TB_SPEED` |
+| 트랙바 범위·기본값 | `inspector/random_session.py` 의 `TB_NOISE`, `TB_BLUR`, `TB_SPEED` (화면은 `gui/analysis_page.py`) |
 | 저장 사진 모양 바꾸기 | `inspector/snapshot.py` 의 `save_snapshot()` |
 | 다른 기준선 위치 | `Config.line_x` (문제지는 320 고정) |

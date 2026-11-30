@@ -113,7 +113,9 @@ class RandomConveyor:
 
     def __init__(self, seed=None, noise=6, blur=1, speed=4.0, max_frames=None):
         self.rng = random.Random(seed)
-        self.nprng = np.random.default_rng(seed)
+        self.seed = seed
+        self._rng_seeded = False
+        self._noise = np.empty((H, W), np.float32)
         self.noise, self.blur, self.speed = noise, blur, speed
         self.max_frames = max_frames
         self.frame_idx = -1
@@ -228,6 +230,11 @@ class RandomConveyor:
         k = int(self.blur)
         if k > 0:
             img = cv2.GaussianBlur(img, (2 * k + 1, 2 * k + 1), 0)
-        if self.noise > 0:
-            img = img + self.nprng.normal(0, float(self.noise), img.shape).astype(np.float32)
-        return np.clip(img, 0, 255).astype(np.uint8)
+        if self.noise > 0:                                         # 가우시안 잡음 (cv2.randn 이 numpy 보다 몇 배 빠름)
+            if not self._rng_seeded:                               # OpenCV 난수는 스레드마다 따로라서 그리는 스레드에서 씨앗을 준다
+                if self.seed is not None:
+                    cv2.setRNGSeed(int(self.seed))
+                self._rng_seeded = True
+            cv2.randn(self._noise, 0.0, float(self.noise))
+            cv2.add(img, self._noise, dst=img)
+        return cv2.convertScaleAbs(np.clip(img, 0, 255))

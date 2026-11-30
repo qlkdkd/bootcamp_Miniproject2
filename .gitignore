@@ -3,5 +3,4 @@ __pycache__/
 results/
 
 # 실행할 때 생기는 파일 (커밋하지 않음)
-uploads/
 random_saves/

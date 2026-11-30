@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """
 무작위 영상 분석 모듈 — 추가 요구사항 3
-  - RandomController : 분석 창에 트랙바(노이즈·블러·이동속도)와 마우스 좌클릭(부스러기 추가)을 붙이고,
-                       's' 키로 '지금까지의 영상 + 분석 결과'를 저장한다.
-  - run_random       : RandomConveyor(무작위 영상) + RandomController 로 run_analysis 를 돌린다.
-                       영상 처리 과정은 영상 파일 분석과 완전히 같다 (pipeline.run_analysis).
+  - RandomController : 분석하는 동안 원본 프레임을 기록해 두고, save() 로 '지금까지의 영상 + 분석 결과'를 저장한다.
+                       트랙바(노이즈·블러·이동속도)와 마우스 좌클릭(부스러기 추가), 's' 키는 PyQt 분석 화면
+                       (gui/analysis_page.py)이 받아서 RandomConveyor 의 값을 바꾸거나 save() 를 부른다.
+  - start_random     : RandomConveyor(무작위 영상) + RandomController 로 Analyzer 를 만든다 (GUI 용).
+  - run_random       : 화면 없이 끝까지 분석한다 (--random --headless, 점검용).
+  영상 처리 과정은 영상 파일 분석과 완전히 같다 (pipeline.Analyzer).
 
 [저장 ('s' 키)]
   random_saves/무작위영상_{날짜}/
@@ -25,18 +27,17 @@ import os
 import shutil
 import tempfile
 import threading
-import time
 from datetime import datetime
 
 import cv2
 
-from .pipeline import AnalysisResult, run_analysis, write_run_info
+from .pipeline import AnalysisResult, Analyzer, write_run_info
 from .random_video import FPS, H, W, RandomConveyor
 
 SAVE_PREFIX = "무작위영상"
-WIN_TITLE = "Random Conveyor (trackbars | left click: debris | s: save | q: finish)"
+LIVE_LABEL = f"{SAVE_PREFIX} (live)"
 
-# 트랙바 (이름, 최댓값, 기본값)
+# 트랙바 (이름, 최댓값, 기본값) — 분석 화면의 슬라이더가 쓴다
 TB_NOISE = ("Noise", 50, 6)
 TB_BLUR = ("Blur", 10, 1)
 TB_SPEED = ("Speed", 12, 4)          # 0 = 정지 (최저)
@@ -93,65 +94,23 @@ class SegmentRecorder:
 
 
 class RandomController:
-    """run_analysis 에 끼워 넣는 추가 조작: 트랙바, 마우스 좌클릭, 's' 저장."""
+    """Analyzer 에 끼워 넣는 추가 조작: 원본 프레임 기록(on_frame)과 's' 저장(save)."""
 
     def __init__(self, conveyor, csv_path, frames_dir, save_root, record=True):
         self.conv = conveyor
         self.csv_path, self.frames_dir = csv_path, frames_dir
         self.save_root = save_root
         self.rec = SegmentRecorder() if record else None
-        self.win = None
-        self.message, self.message_until = "", 0.0
         self.saves = []           # 저장한 폴더 경로
         self.threads = []
 
-    # -- run_analysis 훅 --------------------------------------------------------
-    def setup(self, win):
-        self.win = win
-        for name, mx, default in (TB_NOISE, TB_BLUR, TB_SPEED):
-            cv2.createTrackbar(name, win, default, mx, lambda v: None)
-        cv2.setMouseCallback(win, self._on_mouse)
-        self._read_trackbars()
-
     def on_frame(self, frame, frame_idx):
-        if self.win is not None:
-            self._read_trackbars()                 # 다음 프레임부터 바뀐 값으로 그린다
+        """Analyzer 가 원본 프레임을 읽은 직후 부른다 → 저장용 영상에 쓴다."""
         if self.rec is not None:
             self.rec.write(frame)
 
-    def on_key(self, key, frame_idx):
-        if key in (ord("s"), ord("S")):
-            self.save(frame_idx)
-        return False
-
-    def decorate(self, view):
-        """영상 아래쪽에 조작 안내와 저장 메시지를 쓴다."""
-        c = self.conv
-        state = "STOPPED" if c.speed <= 0 else f"speed {c.speed:.0f}px/f"
-        text = f"RANDOM  noise {c.noise}  blur {c.blur}  {state}   | click: debris  s: save  q: finish"
-        cv2.rectangle(view, (0, H - 22), (W, H), (25, 25, 25), -1)
-        cv2.putText(view, text, (6, H - 7), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 230, 230), 1, cv2.LINE_AA)
-        if time.time() < self.message_until:
-            cv2.rectangle(view, (0, H - 46), (W, H - 22), (40, 90, 40), -1)
-            cv2.putText(view, self.message, (6, H - 29), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1,
-                        cv2.LINE_AA)
-
-    # -- 조작 ------------------------------------------------------------------
-    def _read_trackbars(self):
-        try:
-            self.conv.noise = cv2.getTrackbarPos(TB_NOISE[0], self.win)
-            self.conv.blur = cv2.getTrackbarPos(TB_BLUR[0], self.win)
-            self.conv.speed = float(cv2.getTrackbarPos(TB_SPEED[0], self.win))
-        except cv2.error:                          # 창이 이미 닫힌 경우
-            pass
-
-    def _on_mouse(self, event, x, y, flags, param):
-        """영상 부분(왼쪽 위 640×400)을 좌클릭하면 그 자리에 부스러기를 추가한다."""
-        if event == cv2.EVENT_LBUTTONDOWN and 0 <= x < W and 0 <= y < H:
-            self.conv.add_debris(x, y)
-
     def save(self, frame_idx):
-        """지금까지의 영상과 분석 결과를 random_saves/무작위영상_{날짜}/ 에 저장한다."""
+        """지금까지의 영상과 분석 결과를 random_saves/무작위영상_{날짜}/ 에 저장하고 (폴더, 부품 수) 를 돌려준다."""
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         base = f"{SAVE_PREFIX}_{stamp}"
         out_dir = os.path.join(self.save_root, base)
@@ -165,7 +124,10 @@ class RandomController:
         csv_out = os.path.join(out_dir, base + ".csv")
         shutil.copyfile(self.csv_path, csv_out)
         frames_out = os.path.join(out_dir, "frames")
-        shutil.copytree(self.frames_dir, frames_out) if os.path.isdir(self.frames_dir) else os.makedirs(frames_out)
+        if os.path.isdir(self.frames_dir):
+            shutil.copytree(self.frames_dir, frames_out)
+        else:
+            os.makedirs(frames_out)
         with open(csv_out, encoding="utf-8") as f:
             rows = [line.split(",") for line in f.read().splitlines()[1:] if line]
         ok = sum(1 for r in rows if len(r) > 6 and r[6] == "OK")
@@ -181,16 +143,15 @@ class RandomController:
             t.start()
             self.threads.append(t)
         self.saves.append(out_dir)
-        self.message = f"saved: {base}  (.mp4 .csv, frame 0-{frame_idx}, {len(rows)} parts)"
-        self.message_until = time.time() + 3.0
         print(f"[random] saved -> {out_dir}", flush=True)
-        return out_dir
+        return out_dir, len(rows)
 
     def finish(self):
         for t in self.threads:                      # 저장 중인 영상이 끝까지 쓰이도록 기다린다
             t.join()
         if self.rec is not None:
             self.rec.close()
+            self.rec = None
 
 
 def live_paths(results_root):
@@ -199,22 +160,41 @@ def live_paths(results_root):
     return os.path.join(out_dir, "random_live_log.csv"), os.path.join(out_dir, "frames")
 
 
-def run_random(results_root, save_root, show=True, sync=True, seed=None, max_frames=None, verbose=False,
-               record=True):
+def start_random(results_root, save_root, seed=None, max_frames=None, always_view=True, verbose=False,
+                 record=True):
     """
-    무작위 영상을 만들면서 실시간으로 분석한다. q 또는 창 닫기로 끝낸다.
-    분석 결과는 results/_random_live/ 에 쓰고(결과 화면용), 's' 를 누를 때마다 random_saves/ 에 따로 저장한다.
-    반환: (AnalysisResult, RandomController)
+    무작위 영상 분석을 시작한다. 분석 결과는 results/_random_live/ 에 쓰고(결과 화면용),
+    save() 를 부를 때마다 random_saves/ 에 따로 저장한다.
+    반환: (Analyzer, RandomController, RandomConveyor)
     """
     csv_path, frames_dir = live_paths(results_root)
-    conv = RandomConveyor(seed=seed, max_frames=max_frames)
+    conv = RandomConveyor(seed=seed, max_frames=max_frames,
+                          noise=TB_NOISE[2], blur=TB_BLUR[2], speed=float(TB_SPEED[2]))
     ctl = RandomController(conv, csv_path, frames_dir, save_root, record=record)
+    an = Analyzer(LIVE_LABEL, csv_path, frames_dir, source=conv, controller=ctl, always_view=always_view,
+                  verbose=verbose)
+    return an, ctl, conv
+
+
+def finish_random(an, ctl, conv, stopped=False):
+    """무작위 영상 분석을 끝낸다: 저장 중인 영상을 기다리고, 요약·점검용 정답을 남긴다. 반환: AnalysisResult"""
     try:
-        result = run_analysis(f"{SAVE_PREFIX} (live)", csv_path, frames_dir, show=show, sync=sync,
-                              verbose=verbose, source=conv, controller=ctl, win_title=WIN_TITLE)
+        result = an.finish(stopped=stopped)
     finally:
         ctl.finish()
     write_run_info(result, extra=dict(source="random", saves=[os.path.basename(p) for p in ctl.saves]))
-    with open(os.path.join(os.path.dirname(csv_path), "truth.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(os.path.dirname(an.csv_path), "truth.json"), "w", encoding="utf-8") as f:
         json.dump(conv.truth, f)                     # 점검용 정답(만든 부품 목록). 분석 코드는 읽지 않는다.
+    return result
+
+
+def run_random(results_root, save_root, seed=None, max_frames=None, verbose=False, record=True):
+    """화면 없이 무작위 영상을 max_frames 까지 분석한다 (점검용). 반환: (AnalysisResult, RandomController)"""
+    an, ctl, conv = start_random(results_root, save_root, seed=seed, max_frames=max_frames, always_view=False,
+                                 verbose=verbose, record=record)
+    try:
+        while not an.done:
+            an.step()
+    finally:
+        result = finish_random(an, ctl, conv)
     return result, ctl
