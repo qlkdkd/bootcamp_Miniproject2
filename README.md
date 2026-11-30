@@ -1,8 +1,14 @@
-# 컨베이어 실시간 검사·계수 프로그램 (모듈 2 미니 프로젝트)
+# 컨베이어 실시간 검사·계수 프로그램 — GUI 판 (모듈 2 미니 프로젝트 + 추가 요구사항)
 
 컨베이어 벨트를 위에서 찍은 영상을 **재생하면서 동시에** 처리해서, 지나가는 부품을 하나도 빠짐없이 한 번씩 세고,
 종류(DISC / WASHER / BLOCK / ROD)와 치수(mm)를 재서 OK/NG 를 판정한 뒤 CSV 로그로 남긴다.
-딥러닝 없이 Python + OpenCV + NumPy 만 쓴다.
+딥러닝 없이 Python(표준 라이브러리 tkinter 포함) + OpenCV + NumPy 만 쓴다.
+
+이 프로젝트는 기존 프로젝트(`miniproject2`)의 영상 처리 모듈을 **그대로** 가져오고, 그 위에 추가 요구사항을 얹었다.
+
+- **GUI 시작 화면:** '기본 영상 분석'과 '다른 영상 분석' 두 버튼으로 시작한다.
+- **분석 완료 프레임 PNG 저장:** 부품을 기록할 때마다 그 프레임을 사진으로 남긴다.
+- **결과 화면:** CSV 표의 defect 열 옆에 사진을 보여 주고, type·defect 조건으로 조회하며, 종류별 결함 누적 막대그래프를 그린다.
 
 ---
 
@@ -13,62 +19,186 @@ pip install opencv-python numpy
 ```
 
 ```powershell
-python conveyor_inspector.py --video conveyor_practice.mp4 --out conveyor_practice_log.csv
+python main.py
 ```
 
-| 인자 | 뜻 | 기본값 |
-|---|---|---|
-| `--video` | 입력 영상 경로. **코드를 고치지 않고** 채점 영상으로 바꿀 수 있다 (요구사항 1) | `conveyor_practice.mp4` |
-| `--out` | CSV 로그 저장 경로 | `<영상이름>_log.csv` |
-| `--no-sync` | 영상 FPS(60)에 맞춰 기다리지 않고 최대 속도로 재생 | 꺼짐 |
-| `--headless` | 화면 없이 처리만 (점검용, 기록마다 지표를 터미널에 출력) | 꺼짐 |
-| `--save-video` | 결과 화면을 mp4 로 저장 (예: `--save-video result.mp4`) | 없음 |
+1. **시작 화면**이 뜬다.
+   - **기본 영상 분석**: 프로젝트에 들어 있는 `conveyor_practice.mp4` 를 실시간 분석한다 (기존과 같은 과정).
+   - **다른 영상 분석**: 파일 고르는 창이 뜨고, 고른 영상을 **같은 과정**으로 실시간 분석한다.
+2. **분석 창**(OpenCV)이 영상 원래 속도(60fps)로 재생되며 결과를 그린다. 영상이 끝나거나, **`q`** 를 누르거나,
+   창의 X 를 누르면 분석을 끝낸다. CSV 는 부품마다 바로 저장되므로 중간에 끝내도 그때까지의 기록은 남는다.
+3. **결과 화면**이 뜬다. 표·사진·막대그래프를 보고, type·defect 를 골라 조회한다.
+   '시작 화면으로'를 누르거나 창을 닫으면 시작 화면으로 돌아간다.
 
-- 실행하면 창 하나가 뜨고 영상이 원래 속도(60fps)로 재생되면서 결과가 바로 그려진다 (요구사항 2).
-- **`q`** 를 누르면 끝난다. CSV 는 부품을 기록할 때마다 한 줄씩 쓰고 바로 `flush` 하므로,
-  `q` 로 끝내든 영상이 끝나든 그때까지 기록이 빠짐없이 남는다 (요구사항 11, 12).
-- 키가 안 먹으면 한/영 입력 상태를 영문으로 바꾼다 (「동영상·웹캠 입출력과 화면 표시」 5-5).
+실행 인자로도 그대로 돌릴 수 있다 (GUI 없이 바로 분석 → 끝나면 결과 화면).
 
-### 파일 구성
+```powershell
+python main.py --video 다른영상.mp4
+```
 
-코드는 기능별로 파일을 나눴다. 실행은 항상 `conveyor_inspector.py` 로 하고, 나머지는 `inspector/` 패키지 안에 있다.
-모든 클래스·함수에는 무슨 일을 하는지 주석을 달았다.
+| 인자 | 뜻 |
+|---|---|
+| `--video` | 이 영상을 시작 화면 없이 바로 분석 |
+| `--out` | CSV 저장 경로 (사진은 같은 폴더의 `frames/`). 기본은 `results/<영상이름>/` |
+| `--headless` | 화면 없이 처리만 (점검용, `--video` 와 같이) |
+| `--no-sync` | 영상 FPS 에 맞춰 기다리지 않고 최대 속도로 재생 |
+| `--save-video` | 분석 화면을 mp4 로 저장 |
+
+### 결과 파일
 
 ```
-miniproject2/
-├─ conveyor_inspector.py      실행 파일: 실행 인자 + 메인 루프 (읽기→처리→기록→그리기→키 입력)
-├─ inspector/
-│  ├─ config.py               설정값 Config(모든 기준값과 근거) + 교안 태그 표 LECTURES
-│  ├─ models.py               데이터 구조 Detection(한 프레임 부품), Track(추적 기록)
-│  ├─ geometry.py             측정 보조 함수: 원 맞춤 지름, 2차 모멘트 치수
-│  ├─ belt.py                 BeltLocator       벨트 영역 자동 찾기          [ROI 3]
-│  ├─ marker.py               MarkerCalibrator  기준 마커 → px/mm            [CAL 3, MEAS 3]
-│  ├─ segmenter.py            PartSegmenter     이진화·분리·부품 측정        [FILT, THR, MORPH, CNT, MEAS]
-│  ├─ classifier.py           classify()        종류·OK/NG 판정              [MEAS 4, CNT 3]
-│  ├─ counter.py              CrossingCounter   추적·기준선 통과 계수        [TRIG 1-3]
-│  ├─ csv_logger.py           CsvLogger         CSV 한 줄씩 기록             [VIDEO 3]
-│  └─ renderer.py             Renderer          화면 표시(교안 태그 포함)    [VIDEO 4]
-├─ conveyor_practice_log.csv  연습 영상으로 만든 CSV 로그 (제출물 2)
-└─ README.md                  이 문서
+results/<영상이름>/
+├─ <영상이름>_log.csv        문제지 형식 그대로 (자동 채점용, 열 추가 없음)
+└─ frames/
+   ├─ obj_00001.png          object_id 1 을 기록한 프레임
+   ├─ obj_00002.png
+   └─ ...
+```
+
+- 연습 영상 결과: `results/conveyor_practice/conveyor_practice_log.csv` (제출물 2), 사진 57장.
+- **CSV 에는 사진 경로 열을 넣지 않았다.** 열 이름·순서가 다르면 자동 채점에서 틀리므로
+  CSV 는 문제지 형식을 그대로 두고, 사진은 `object_id` 로 파일 이름(`obj_00001.png`)을 맞춰 결과 화면에서 붙인다.
+- 같은 영상을 다시 분석하면 그 영상 폴더의 예전 `obj_*.png` 를 지우고 새로 저장한다 (CSV 와 번호가 섞이지 않게).
+
+---
+
+## 2. GUI 입력이 문제지 요구사항(입력)에 맞는가
+
+> 문제지 기능 요구사항 1. 입력: 영상 파일을 읽어서 처리한다. 영상 파일 경로는 코드를 고치지 않고 바꿀 수 있어야
+> 한다 (실행 인자 또는 설정 파일). 채점할 때 다른 영상 파일을 넣어서 돌린다.
+
+- **요구사항의 목적:** "채점 영상을 넣을 때 코드를 고치지 않아도 되는 것"이다.
+  GUI 의 '다른 영상 분석'은 파일 고르는 창에서 영상을 고르기만 하면 되므로 이 목적을 그대로 만족한다.
+  시연 때 강사가 채점 영상을 넣기에도 더 쉽다.
+- **방법을 하나 더 둔 이유:** 괄호 안에 방법이 "실행 인자 또는 설정 파일"로 적혀 있으므로, GUI 만 있으면
+  해석에 따라 논란이 생길 수 있다. 그래서 **`--video` 실행 인자를 그대로 남겼다.**
+  GUI 로도, 실행 인자로도 영상을 바꿀 수 있어서 어느 쪽으로 해석해도 요구사항에 맞는다.
+- **처리 과정은 하나다:** 두 입력 방법 모두 같은 함수(`inspector/pipeline.py` 의 `run_analysis`)를 호출하므로
+  "영상만 다르고 프로세스는 동일"하다.
+- **라이브러리 제약도 지킨다:** GUI 는 파이썬 표준 라이브러리인 **tkinter** 로 만들었다. 막대그래프는 tkinter Canvas 에
+  직접 그리고, 사진 크기 조절은 OpenCV 로 한다. matplotlib·PIL 같은 추가 라이브러리를 쓰지 않아서 문제지의
+  "Python, OpenCV, NumPy" 제약 안에 있다.
+
+---
+
+## 3. 파일 구성
+
+```
+miniproject2_gui/
+├─ main.py                    실행 파일: 실행 인자 해석 → 시작 화면(GUI) 또는 바로 분석
+├─ inspector/                 영상 처리
+│  ├─ config.py               ┐
+│  ├─ models.py               │
+│  ├─ geometry.py             │
+│  ├─ belt.py                 │  기존 프로젝트 모듈 그대로 (한 글자도 안 바꿈)
+│  ├─ marker.py               │
+│  ├─ segmenter.py            │
+│  ├─ classifier.py           │
+│  ├─ counter.py              │
+│  ├─ csv_logger.py           │
+│  ├─ renderer.py             ┘
+│  ├─ pipeline.py             [새로 추가] 기존 메인 루프를 함수 run_analysis() 로 옮김 + PNG 저장
+│  └─ snapshot.py             [새로 추가] 기록한 프레임을 PNG 로 저장 (한글 경로 대응)
+├─ gui/                       [새로 추가] 추가 요구사항 화면
+│  ├─ start_window.py         시작 화면 (기본 영상 분석 / 다른 영상 분석)
+│  ├─ results_window.py       결과 화면 (조건 선택 + 표 + 그래프)
+│  ├─ results_table.py        CSV 표 + defect 옆 사진 열
+│  ├─ bar_chart.py            종류별 결함 누적 막대그래프
+│  ├─ results_data.py         CSV 읽기, 조건 거르기, 종류×결함 개수
+│  ├─ images.py               PNG → 화면용 축소 사진
+│  └─ theme.py                글꼴·색·순서
+├─ results/                   분석 결과 (CSV, PNG)
+├─ conveyor_practice.mp4      기본 영상
+└─ README.md
 ```
 
 | 무엇을 보고 싶을 때 | 열 파일 |
 |---|---|
-| 기준값(임계값·면적·분류 기준)을 바꾸거나 근거를 볼 때 | `inspector/config.py` |
+| 기준값(임계값·면적·분류 기준)과 근거 | `inspector/config.py` |
 | 조명 변화 대응·맞닿은 부품 분리·치수 재는 법 | `inspector/segmenter.py` |
 | 종류·불량 판정 규칙 | `inspector/classifier.py` |
 | 중복 없이 세는 법 | `inspector/counter.py` |
-| 전체 순서(한 프레임에 무슨 일이 일어나나) | `conveyor_inspector.py` 의 `main()` |
-
-CSV 형식은 문제지 그대로다.
-
-```
-object_id,frame,time_s,type,length_mm,width_mm,result,defect
-```
+| 한 프레임에 무슨 일이 일어나나 (메인 루프) | `inspector/pipeline.py` 의 `run_analysis()` |
+| 시작 화면 → 분석 → 결과 화면 흐름 | `gui/start_window.py` |
 
 ---
 
-## 2. 한눈에 보는 처리 흐름
+## 4. 추가 요구사항 구현 내용
+
+### 4-1. 입력: 시작 화면
+
+| 요구사항 | 구현 |
+|---|---|
+| 코드를 시작하면 GUI 시작 화면 | `python main.py` → `gui/start_window.py` 의 `StartWindow` |
+| '기본 영상 분석', '다른 영상 분석' 버튼 | 큰 버튼 두 개. 기본 영상이 없으면 첫 버튼은 꺼지고 빨간 안내 |
+| 기본 영상 분석 = 주어진 영상을 실시간 분석 (기존 과정과 같음) | `conveyor_practice.mp4` 로 `run_analysis()` 호출 |
+| 다른 영상 분석 = 파일 고르는 창 → 고른 영상을 같은 과정으로 실시간 분석 | `filedialog.askopenfilename` → 같은 `run_analysis()` 호출 |
+
+- 분석하는 동안 시작 화면은 숨기고, 분석이 끝나면 결과 화면을 띄운다. 결과 화면을 닫으면 시작 화면이 다시 뜬다.
+- 영상을 못 여는 파일을 고르면 오류 창을 띄우고 시작 화면으로 돌아온다.
+
+### 4-2. 출력 1: 분석 완료 프레임을 PNG 로 저장
+
+- 부품이 기준선을 지나 **CSV 한 줄을 쓰는 바로 그 프레임**의 분석 화면을 `frames/obj_00001.png` 로 저장한다.
+- **사진에 더한 표시:**
+  - 기록한 부품에 **노란 사각형**을 둘러서, 사진 속 부품 중 어느 것이 그 행인지 바로 보이게 했다.
+  - 맨 위 띠에 CSV 한 줄과 같은 내용(번호, frame, 시각, 종류, 치수, 판정)을 적었다.
+- **근거 교안:**
+  - 「트리거와 캡처 타이밍」 3-5: "판정에 쓴 프레임은 저장해 두면 나중에 원인 분석에 쓸 수 있다"
+  - 「트리거와 캡처 타이밍」 3-7 문제 2: "제품 번호를 다섯 자리로 맞춘 파일 이름(`ng_00002.png`)". 그래서 `obj_00001.png` 형식을 썼고, 이름순 정렬이 곧 기록 순서가 된다.
+  - 「동영상·웹캠 입출력과 화면 표시」 4-5: "판정은 원본으로, 그리기는 복사본에". 판정이 끝난 뒤 그린 화면의 복사본에 표시를 더해 저장한다.
+- **한글 경로 대응:** Windows 의 `cv2.imwrite` 는 한글이 들어간 경로에 저장하지 못한다(직접 확인함). 그래서
+  `cv2.imencode` 로 PNG 를 만든 뒤 파일로 쓴다. '다른 영상 분석'으로 한글 이름 영상을 골라도 저장된다.
+
+### 4-3. 출력 2: 결과 화면에 CSV 와 사진을 같이, 사진은 defect 열 옆
+
+- 표의 열은 CSV 와 같은 `object_id, frame, time_s, type, length_mm, width_mm, result, defect` 이고,
+  **그 바로 오른쪽에 `picture` 열**을 붙였다. 사진은 저장한 PNG 의 축소본(192×120)이고, 누르면 원래 크기로 크게 본다.
+- **표의 데이터 출처:** 표의 값은 분석이 만든 **CSV 파일을 다시 읽어서** 보여 준다. 화면과 채점용 파일이 항상 같다.
+- **표 서식:** NG 행은 빨간 글자, result 열은 OK 초록 / NG 빨강으로 구분했다.
+- **표를 직접 만든 이유:** tkinter 의 기본 표(`ttk.Treeview`)는 사진을 맨 왼쪽 열에만 넣을 수 있어서 "defect 열 옆"을
+  맞출 수 없다. 그래서 스크롤되는 칸 격자로 표를 직접 만들었다.
+
+### 4-4. 출력 3: type·defect 조건으로 조회
+
+- 결과 화면 오른쪽 위에 **type**(전체/DISC/WASHER/BLOCK/ROD)과 **defect**(전체/NONE/BROKEN/NO_HOLE/OVERSIZE)
+  선택 상자가 있다. 두 조건을 같이 걸 수 있고(AND), '조건 초기화'로 되돌린다.
+- 조건을 바꾸면 **표와 막대그래프가 함께** 바뀌고, 그래프 아래에 "조회 조건, 표시 개수(OK/NG), 전체 개수"가 나온다.
+
+### 4-5. 출력 4: 종류별 막대 + 결함별 세로 누적 막대그래프
+
+- **막대 구성:** x 축은 종류(DISC, WASHER, BLOCK, ROD), 막대 하나는 결함(NONE → BROKEN → NO_HOLE → OVERSIZE, 아래부터)별 개수를 **세로로 쌓은** 막대다.
+- **숫자 표시:** 막대 위에 합계를 적고, 조각 안에는 글자가 들어갈 만큼 높을 때만 그 조각의 개수를 적는다.
+  마우스를 조각에 올리면 "DISC · BROKEN: 4개"처럼 설명이 뜬다.
+- **조건에 따라 바뀌는 방식:**
+  - type 을 하나 고르면 그 종류의 막대만 그린다.
+  - defect 를 고르면 그 결함 조각만 남는다. 0 개인 종류도 자리는 남겨 "없음"이 보이게 했다.
+- **색 정하는 법 (차트 가이드 규칙):**
+  - 결함 종류는 '무엇인가'를 구분하는 색이라 범주형 색을 쓴다. 검증된 기본 팔레트의 1~4번(파랑·주황·청록·노랑)을 **결함에 고정**해서, 조건을 바꿔 막대가 줄어도 남은 조각의 색이 바뀌지 않는다.
+  - 색만으로 구분하지 않도록 범례, 숫자, 마우스 올림 설명, 같은 데이터의 표를 함께 둔다.
+  - 조각 사이에는 테두리선 대신 바탕색 2px 틈을 두고, 눈금선은 흐리게, y 축은 하나(개수)만 쓴다.
+  - (이 PC 에는 Node.js 가 없어 팔레트 검증 스크립트는 돌리지 못했고, 이미 검증된 기본 팔레트 값을 그대로 썼다.)
+
+---
+
+## 5. 기존 프로젝트에서 달라진 점과 확인한 것
+
+- **모듈 재사용:** 영상 처리 모듈 10개는 복사만 하고 내용을 바꾸지 않았다. 기존 `conveyor_inspector.py` 의 `main()` 반복문은
+  `inspector/pipeline.py` 의 `run_analysis()` 로 옮겼다.
+- **바뀐 동작 세 가지:**
+  - 기록할 때 PNG 저장
+  - 분석 창 X 버튼도 `q` 와 같이 종료
+  - 결과를 print 대신 `AnalysisResult` 로 돌려줌
+- **확인한 것:**
+  - 연습 영상을 이 프로젝트로 돌린 CSV 가 기존 프로젝트의 CSV 와 **바이트 단위로 같다** (57개, OK 47, NG 10).
+  - 시작 화면 → 한글 이름 폴더의 영상 분석 → 결과 화면 흐름을 돌려 CSV·PNG 57장이 저장되는 것을 확인했다.
+  - 결과 화면에서 조건(전체 / defect=BROKEN / type=DISC)을 바꿔 표와 그래프가 같이 바뀌는 것을 확인했다.
+
+아래 6~13 절은 영상 처리 방법에 대한 설명으로, 기존 프로젝트 README 와 같은 내용이다(절 번호만 다름).
+
+---
+
+## 6. 한눈에 보는 처리 흐름
 
 ```
 [영상 한 프레임]  ─ VIDEO 1,3
@@ -91,7 +221,7 @@ object_id,frame,time_s,type,length_mm,width_mm,result,defect
 
 ---
 
-## 3. 결과 화면에서 강의교안 확인하는 법 (추가 지시사항)
+## 7. 결과 화면에서 강의교안 확인하는 법 (추가 지시사항)
 
 `cv2.putText` 는 한글을 그리지 못한다(「동영상·웹캠 입출력과 화면 표시」 4-5). 그래서 화면에는
 **`[교안태그 절번호]`** 형식의 영문 태그를 붙이고, 아래 띠에 태그 범례를 같이 그렸다.
@@ -123,9 +253,9 @@ object_id,frame,time_s,type,length_mm,width_mm,result,defect
 
 ---
 
-## 4. 문제지가 요구한 네 가지 설명
+## 8. 문제지가 요구한 네 가지 설명
 
-### 4-1. 조명 변화에도 부품을 분리하는 방법
+### 8-1. 조명 변화에도 부품을 분리하는 방법
 
 **쓴 방법: "마커 밝기로 정규화한 기준값" 이진화 + 미디언 필터 + 부품별 가운데 밝기 재이진화**
 
@@ -157,11 +287,11 @@ object_id,frame,time_s,type,length_mm,width_mm,result,defect
    조명 반사로 생기는 밝은 점과 작은 부스러기가 여기서 대부분 사라진다.
 6. **「모폴로지」 4-1** "열기 먼저, 닫기 나중", 4-2 "1~2 픽셀 점은 3×3, 3~4 픽셀 틈은 5×5" 표대로 열기 3 → 닫기 5.
 7. 조명이 순간적으로 깜빡여 몇 프레임 동안 부품을 못 찾아도, 추적을 25 프레임까지 살려 두고 예측 위치로 다시
-   잇는다(4-2 참고). 그래서 깜빡임 구간에서도 부품을 놓치거나 새 부품으로 잘못 세지 않는다.
+   잇는다(8-2 참고). 그래서 깜빡임 구간에서도 부품을 놓치거나 새 부품으로 잘못 세지 않는다.
 8. **「색공간」 4, 「OpenCV 시작과 이미지 구조」 3** — "모양·크기·유무·개수는 흑백으로 충분"하고 영상도 흑백이므로
    1채널 밝기만 쓴다. HSV 의 V 처럼 색으로 조명 변화를 피하는 방법은 흑백 영상에서는 쓸 수 없다.
 
-### 4-2. 같은 부품을 두 번 세지 않는 방법
+### 8-2. 같은 부품을 두 번 세지 않는 방법
 
 **쓴 방법: 추적(track) + "넘는 순간(상승 엣지)"에만 기록 + 부품마다 `counted` 플래그**
 
@@ -185,9 +315,9 @@ object_id,frame,time_s,type,length_mm,width_mm,result,defect
    긴 값으로 정했다.
 5. **「트리거와 캡처 타이밍」 3-5, 3-7** — "베스트 프레임은 제품이 다 지나간 뒤에야 확정되므로, 즉시 확정해야 하면
    '중앙선을 넘는 순간' 기준을 쓴다." 문제지도 넘는 순간에 기록하라고 했으므로 **기록 시점은 넘는 순간**이고,
-   판정에는 **그 순간까지 추적하며 모은 여러 프레임 측정값의 중간값**을 쓴다(4-4 참고).
+   판정에는 **그 순간까지 추적하며 모은 여러 프레임 측정값의 중간값**을 쓴다(8-4 참고).
 
-### 4-3. 맞닿은 부품을 나누는 방법
+### 8-3. 맞닿은 부품을 나누는 방법
 
 **쓴 방법: 면적/꽉 찬 정도로 "붙은 덩어리" 후보를 고르고 → 거리 변환으로 씨앗 → watershed 로 영역 복원**
 
@@ -213,7 +343,7 @@ object_id,frame,time_s,type,length_mm,width_mm,result,defect
    각각 25.0~25.3 mm 의 DISC 두 개로 기록됐다.
 6. 화면에서 나눈 부품 위에는 주황색 `[CNT 4] split touching` 이 뜬다.
 
-### 4-4. 종류 분류와 불량 판정에 쓴 지표와 기준값
+### 8-4. 종류 분류와 불량 판정에 쓴 지표와 기준값
 
 **쓴 방법: 「크기·위치·방향 측정」 4 의 모양 지표 + 「Contour와 객체 계수」 3 의 구멍 찾기**
 
@@ -266,7 +396,7 @@ object_id,frame,time_s,type,length_mm,width_mm,result,defect
 
 ---
 
-## 5. 치수(mm) 측정 방법 (요구사항 8)
+## 9. 치수(mm) 측정 방법 (요구사항 8)
 
 1. **px→mm 비율은 영상에서 매번 구한다** (코드에 숫자로 넣지 않음).
    「크기·위치·방향 측정」 3-1: `mm_per_px = 기준물 실제 길이(20mm) / 기준물 픽셀 길이`.
@@ -287,7 +417,7 @@ object_id,frame,time_s,type,length_mm,width_mm,result,defect
 
 ---
 
-## 6. 벨트 밖 물체·부스러기·반사를 빼는 방법 (요구사항 5)
+## 10. 벨트 밖 물체·부스러기·반사를 빼는 방법 (요구사항 5)
 
 | 대상 | 막는 방법 | 근거 교안 |
 |---|---|---|
@@ -300,12 +430,12 @@ object_id,frame,time_s,type,length_mm,width_mm,result,defect
 
 ---
 
-## 7. 요구사항 대응표
+## 11. 요구사항 대응표
 
 | # | 요구사항 | 구현 위치 |
 |---|---|---|
-| 1 | 영상 경로를 코드 수정 없이 변경 | `conveyor_inspector.py` `parse_args()` 의 `--video` |
-| 2 | 재생하며 동시 처리·표시 | `conveyor_inspector.py` `main()` 프레임 반복, FPS 에 맞춰 `waitKey` |
+| 1 | 영상 경로를 코드 수정 없이 변경 | `main.py` `--video` 실행 인자 **또는** GUI '다른 영상 분석' (`gui/start_window.py`) |
+| 2 | 재생하며 동시 처리·표시 | `inspector/pipeline.py` `run_analysis()` 프레임 반복, FPS 에 맞춰 `waitKey` |
 | 3 | x=320 기준선, 중심이 왼→오로 지날 때 1번 기록 | `inspector/counter.py` `CrossingCounter.update()` |
 | 4 | 느려지거나 멈춰도 중복 금지 | `inspector/models.py` `Track.counted`, `inspector/counter.py` 상승 엣지 |
 | 5 | 벨트 위 부품만 | `inspector/belt.py` `BeltLocator`, `inspector/segmenter.py` ROI 마스크·미디언·열기·면적 필터 |
@@ -315,16 +445,16 @@ object_id,frame,time_s,type,length_mm,width_mm,result,defect
 | 9 | 종류·OK/NG·불량 판정 | `inspector/classifier.py` `classify()` |
 | 10 | 기준선, 윤곽/박스·종류·치수, OK/NG 색, 누적 개수 표시 | `inspector/renderer.py` `Renderer` |
 | 11 | 기록마다 CSV 한 줄 | `inspector/csv_logger.py` `CsvLogger.write()` (즉시 flush) |
-| 12 | q 종료, 영상 끝나도 로그 보존 | `conveyor_inspector.py` `main()` 의 `try/finally` |
+| 12 | q(또는 창 닫기) 종료, 영상 끝나도 로그 보존 | `inspector/pipeline.py` `run_analysis()` 의 `try/finally` |
 
 규칙 준수: 특정 프레임 번호·시각을 코드에 넣지 않았고, 정답 CSV 를 읽지 않는다. 기준값은 모두 mm, mm², 비율로
 적어서 다른 영상에서도 같은 기준으로 동작한다.
 
 ---
 
-## 8. 연습 영상 결과
+## 12. 연습 영상 결과
 
-`conveyor_practice_log.csv` — 총 **57개** 기록 (OK 47, NG 10)
+`results/conveyor_practice/conveyor_practice_log.csv` — 총 **57개** 기록 (OK 47, NG 10)
 
 | 종류 | OK | NG (불량) | 측정 치수 범위 (정상품) |
 |---|---|---|---|
@@ -352,7 +482,7 @@ object_id,frame,time_s,type,length_mm,width_mm,result,defect
 
 ---
 
-## 9. 주요 기준값 한곳에 보기 (`inspector/config.py` 의 `Config` 클래스)
+## 13. 주요 기준값 한곳에 보기 (`inspector/config.py` 의 `Config` 클래스)
 
 | 이름 | 값 | 뜻 |
 |---|---|---|
