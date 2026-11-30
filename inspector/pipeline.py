@@ -8,13 +8,18 @@
 기존 프로젝트(miniproject2)의 conveyor_inspector.py 의 main() 반복문을 그대로 옮겨 함수로 만들었다.
 그래서 GUI 의 '기본 영상 분석', '다른 영상 분석', 실행 인자(--video) 모두 같은 처리 과정을 탄다
 (추가 요구사항: "영상만 다르고 프로세스는 동일").
-기존에서 달라진 점은 세 가지뿐이다.
+기존에서 달라진 점은 다음뿐이다.
   1) 부품을 기록할 때마다 그 프레임을 PNG 로 저장 (snapshot.py)          — 추가 요구사항 출력 1
   2) 영상 창의 X 버튼으로 닫아도 q 와 똑같이 끝냄                           — GUI 로 돌아가기 위해
   3) 결과를 print 대신 AnalysisResult 로 돌려줌                             — 결과 화면에 넘기기 위해
+  4) [추가 요구사항 3] 영상 파일 대신 source(무작위 영상)를 넣을 수 있고,
+     controller 로 트랙바·마우스·'s' 키 같은 추가 조작을 끼워 넣을 수 있다 (random_session.py).
+     영상 처리 순서는 그대로라서 무작위 영상도 똑같은 과정으로 분석된다.
+  5) 분석이 끝나면 요약(run_info.json)을 CSV 옆에 남긴다 — Dash 결과 화면이 읽는다.
 """
 
 import glob
+import json
 import os
 import time
 from collections import deque
@@ -65,18 +70,43 @@ def _prepare_frames_dir(frames_dir):
         os.remove(old)
 
 
-def run_analysis(video_path, csv_path, frames_dir, show=True, sync=True, save_video=None, verbose=False):
+RUN_INFO = "run_info.json"
+
+
+def write_run_info(result, extra=None):
+    """결과 요약을 CSV 와 같은 폴더의 run_info.json 으로 남긴다 (결과 화면에서 '중간에 종료' 등을 보여 주려고)."""
+    info = dict(video_path=result.video_path, csv_path=os.path.basename(result.csv_path),
+                frames_dir=os.path.relpath(result.frames_dir, os.path.dirname(os.path.abspath(result.csv_path))),
+                total=result.total, ok=result.ok, ng=result.ng, last_frame=result.last_frame,
+                stopped_by_user=result.stopped_by_user)
+    if extra:
+        info.update(extra)
+    path = os.path.join(os.path.dirname(os.path.abspath(result.csv_path)), RUN_INFO)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(info, f, ensure_ascii=False, indent=2)
+    return path
+
+
+def run_analysis(video_path, csv_path, frames_dir, show=True, sync=True, save_video=None, verbose=False,
+                 source=None, controller=None, win_title=None):
     """
     영상 하나를 실시간으로 분석한다.
     프레임 반복 구조: 읽기 → 처리 → 기록(CSV+PNG) → 그리기 → 키 입력 (동영상 입출력 교안 1-1)
       show=False  : 화면 없이 최대 속도로 처리 (점검용)
       sync=False  : 영상 FPS 에 맞춰 기다리지 않음
       save_video  : 결과 화면을 mp4 로 저장할 경로 (선택)
+      source      : 영상 파일 대신 쓸 프레임 공급자 (read/get/release 가 있는 객체, 예: RandomConveyor)
+      controller  : 추가 조작 (None 이면 기존과 똑같이 동작). 있는 메서드만 부른다.
+                      setup(win)                       창을 만든 직후 (트랙바·마우스 등록)
+                      on_frame(frame, frame_idx)       원본 프레임을 읽은 직후 (영상 저장용)
+                      on_key(key, frame_idx) -> bool   키 입력마다, True 면 분석 종료
+                      decorate(view)                   보여 주기 직전에 화면에 글자 더 쓰기
+      win_title   : 분석 창 제목 (None 이면 기본 제목)
     """
     cfg = Config()
 
     # 분석 비디오 연결
-    cap = cv2.VideoCapture(video_path)
+    cap = source if source is not None else cv2.VideoCapture(video_path)
     # 비디오 못열면 종료
     if not cap.isOpened():
         raise FileNotFoundError(f"영상을 열 수 없습니다: {video_path}")
@@ -97,7 +127,12 @@ def run_analysis(video_path, csv_path, frames_dir, show=True, sync=True, save_vi
                             "NG_DISC", "NG_WASHER", "NG_BLOCK", "NG_ROD")} # 물건 정보 담긴 딕셔너리
     recent = deque(maxlen=8) # 최근 프레임 저장할 큐
     writer = None
-    win = "Conveyor Inspector (q or close window: finish)" # 제목
+    win = win_title or "Conveyor Inspector (q or close window: finish)" # 제목
+    ctl = controller
+    if show:
+        cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)                 # 창을 먼저 만들어야 트랙바·마우스를 붙일 수 있다
+        if ctl is not None and hasattr(ctl, "setup"):
+            ctl.setup(win)
     frame_idx = -1
     stopped = False # 멈춤 여부
     t_next = time.perf_counter()
@@ -107,6 +142,8 @@ def run_analysis(video_path, csv_path, frames_dir, show=True, sync=True, save_vi
             if not ok:
                 break   # 영상 끝
             frame_idx += 1  # 첫 프레임 = 0
+            if ctl is not None and hasattr(ctl, "on_frame"):
+                ctl.on_frame(frame, frame_idx)
             t0 = time.perf_counter()
             # 흑백 영상이므로 1채널 밝기만 쓴다 (OpenCV 시작 교안 3, 색공간 교안 4: 모양·크기·개수는 흑백으로 충분)
             # 영상이 흑백이면 채널 그대로, 아니면 컬러로 변환
@@ -152,6 +189,8 @@ def run_analysis(video_path, csv_path, frames_dir, show=True, sync=True, save_vi
                 writer.write(view)
             if not show:
                 continue
+            if ctl is not None and hasattr(ctl, "decorate"):
+                ctl.decorate(view)
             cv2.imshow(win, view)
             # 영상 FPS 에 맞춰 재생 (처리 시간만큼 빼고 기다림, 동영상 입출력 교안 2)
             t_next += 1.0 / fps
@@ -162,6 +201,9 @@ def run_analysis(video_path, csv_path, frames_dir, show=True, sync=True, save_vi
             if key == ord("q") or cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
                 stopped = True                                          # q 또는 창 닫기
                 break
+            if ctl is not None and hasattr(ctl, "on_key") and ctl.on_key(key, frame_idx):
+                stopped = True
+                break
     finally:
         logger.close()                                                  # 어떤 경우에도 로그 파일 닫기
         cap.release()
@@ -169,6 +211,8 @@ def run_analysis(video_path, csv_path, frames_dir, show=True, sync=True, save_vi
             writer.release()
         cv2.destroyAllWindows()
         cv2.waitKey(1)                                                  # Windows 에서 창이 실제로 닫히게 한 번 돌림
-    return AnalysisResult(video_path=video_path, csv_path=csv_path, frames_dir=frames_dir,
-                          total=stats["TOTAL"], ok=stats["OK"], ng=stats["NG"],
-                          last_frame=frame_idx, stopped_by_user=stopped)
+    result = AnalysisResult(video_path=video_path, csv_path=csv_path, frames_dir=frames_dir,
+                            total=stats["TOTAL"], ok=stats["OK"], ng=stats["NG"],
+                            last_frame=frame_idx, stopped_by_user=stopped)
+    write_run_info(result)
+    return result

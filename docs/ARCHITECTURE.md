@@ -27,7 +27,9 @@
 
 ## 1. 한 문단 요약
 
-`main.py` 가 시작 화면(`StartWindow`)을 띄운다. 사용자가 영상을 고르면 `run_analysis()` 가 영상을 한 프레임씩 읽는다.
+`main.py` 가 Dash 시작 화면(`gui/app.py`)을 브라우저에 띄운다. 사용자가 영상을 고르면(또는 '무작위 영상 분석'을 누르면)
+`JobManager` 가 분석 프로세스를 띄우고, 그 안에서 `run_analysis()` 가 영상(또는 `RandomConveyor` 가 그리는 무작위 영상)을
+한 프레임씩 읽는다.
 프레임마다 영상 처리 부품들이 차례로 일한다.
 
 1. `BeltLocator` 가 벨트 위치를 찾는다.
@@ -36,8 +38,10 @@
 4. `CrossingCounter` 가 부품을 추적하다가 기준선을 넘은 부품을 알려 준다.
 
 넘은 부품은 `classify()` 가 판정하고, `CsvLogger` 가 CSV 한 줄로, `save_snapshot()` 이 PNG 로 남긴다.
-`Renderer` 는 매 프레임 화면을 그린다. 영상이 끝나면 `ResultsWindow` 가 CSV 와 PNG 를 다시 읽어
+`Renderer` 는 매 프레임 화면을 그린다. 영상이 끝나면 Dash 결과 화면이 CSV 와 PNG 를 다시 읽어
 표·사진·막대그래프로 보여 준다.
+
+> tkinter 판(버전 2)의 구조는 `v2-gui` 브랜치에 있다. 이 문서는 버전 3(Dash + 무작위 영상)을 설명한다.
 
 ---
 
@@ -48,29 +52,36 @@
 
 | 층 | 폴더·파일 | 하는 일 | 비유 |
 |---|---|---|---|
-| ① 화면 층 | `main.py`, `gui/` | 사용자 입력 받기, 결과 보여 주기 | 매장 카운터 |
-| ② 흐름 층 | `inspector/pipeline.py` | 프레임 반복, 부품들을 순서대로 부르기 | 공장 반장 |
-| ③ 부품 층 | `inspector/` 의 나머지 | 벨트 찾기, 검출, 측정, 판정, 기록, 그리기 | 작업자 한 명 한 명 |
+| ① 화면 층 | `main.py`, `gui/` (Dash) | 사용자 입력 받기, 분석 프로세스 띄우기, 결과 보여 주기 | 매장 카운터 |
+| ② 흐름 층 | `inspector/pipeline.py`, `random_session.py` | 프레임 반복, 부품들을 순서대로 부르기 (무작위 영상은 트랙바·클릭·저장을 끼워 넣음) | 공장 반장 |
+| ③ 부품 층 | `inspector/` 의 나머지 (+ `random_video.py`) | 벨트 찾기, 검출, 측정, 판정, 기록, 그리기 (+ 무작위 영상 그리기) | 작업자 한 명 한 명 |
 
 ```mermaid
 flowchart TB
     subgraph L1["① 화면 층 (main.py, gui/)"]
         MAIN["main.py"]
-        GUI["StartWindow / ResultsWindow"]
+        GUI["Dash 앱 (gui/app.py)<br/>시작 화면 · 결과 화면"]
+        JOB["JobManager<br/>(분석 프로세스)"]
     end
-    subgraph L2["② 흐름 층 (inspector/pipeline.py)"]
+    subgraph L2["② 흐름 층 (inspector/pipeline.py, random_session.py)"]
         RUN["run_analysis()"]
+        RND["run_random()<br/>RandomController"]
     end
     subgraph L3["③ 부품 층 (inspector/)"]
         PARTS["BeltLocator · MarkerCalibrator · PartSegmenter<br/>CrossingCounter · classify · CsvLogger<br/>Renderer · save_snapshot"]
+        RV["RandomConveyor<br/>(무작위 영상)"]
     end
-    FILES[("results/영상이름/<br/>CSV + frames/*.png")]
+    FILES[("results/영상이름/ · random_saves/<br/>CSV + frames/*.png (+ mp4)")]
 
     MAIN --> GUI
-    MAIN -->|"--video 실행 인자"| RUN
-    GUI -->|"영상 경로"| RUN
+    MAIN -->|"--video / --random 실행 인자"| RUN
+    GUI --> JOB
+    JOB -->|"python main.py --video … / --random"| RUN
+    RND -->|"source, controller"| RUN
+    RND --> RV
     RUN --> PARTS
     PARTS -->|"쓰기"| FILES
+    RND -->|"s: 저장"| FILES
     GUI -->|"분석 끝나면 읽기"| FILES
 ```
 
@@ -307,42 +318,54 @@ classDiagram
   - `Track` 은 프레임마다 받은 `Detection` 을 `samples` 에 모은다.
 - `<<module>>` 은 클래스가 아니라 **함수 모음 파일**이다. 이해를 돕기 위해 상자로 그렸다.
 
-### 4-2. 화면 (gui)
+### 4-2. 화면 (gui, Dash) 과 무작위 영상
 
 ```mermaid
 classDiagram
     direction LR
 
-    class StartWindow {
-        -root : tk.Tk
-        -default_video, results_root
-        +analyze_default()
-        +analyze_other()
-        +run(video_path)
+    class app {
+        <<module: Dash>>
+        +create_app(root, default_video, ...) Dash
+        -start_page()
+        -results_page(run_id)
+        -start_analysis() 콜백
+        -poll() 콜백
+        -update_results() 콜백
+        -files(rel) /files 주소
     }
 
-    class ResultsWindow {
-        <<tk.Toplevel>>
-        +rows : CSV 전체 행
-        +type_var, defect_var : 조회 조건
-        +apply_filter()
-        +reset_filter()
-        +open_folder()
-        +close()
+    class JobManager {
+        +job : Job
+        +busy() bool
+        +start_video(path, run_id, label)
+        +start_random(run_id)
     }
 
-    class ResultsTable {
-        <<tk.Frame>>
-        -thumbs : object_id → 축소 사진
-        +set_rows(rows)
-        +open_full(object_id)
+    class Job {
+        +proc : subprocess.Popen
+        +job_id, run_id, label
+        +running : bool
+        +tail() str
     }
 
-    class StackedBarChart {
-        <<tk.Canvas>>
-        +show(matrix, types, title)
-        -_redraw()
-        -_show_tip() / _hide_tip()
+    class runs {
+        <<module>>
+        +list_runs(root) list~Run~
+        +load_run(root, run_id) Run
+        +run_id_for_csv(root, csv) str
+    }
+
+    class Run {
+        <<dataclass>>
+        +run_id, label
+        +csv_path, frames_dir
+        +info : run_info.json
+    }
+
+    class charts {
+        <<module>>
+        +stacked_bar_figure(matrix, types) Figure
     }
 
     class results_data {
@@ -352,77 +375,97 @@ classDiagram
         +count_matrix(rows) dict
     }
 
-    class images {
-        <<module>>
-        +load_photo(path, max_w, max_h) PhotoImage
+    class RandomConveyor {
+        +noise, blur, speed
+        +read() (ok, frame)
+        +add_debris(x, y)
+        +truth : 정답 목록 (점검용)
     }
 
-    class theme {
-        <<module>>
-        +TYPE_ORDER, DEFECT_ORDER
-        +DEFECT_COLORS
-        +fonts()
+    class RandomController {
+        +setup(win) 트랙바·마우스
+        +on_frame(frame, idx) 영상 기록
+        +on_key(key, idx) s 저장
+        +decorate(view) 안내 글자
+        +save(idx) 폴더 경로
     }
 
-    StartWindow ..> ResultsWindow : 분석 후 띄움 (show_results)
-    StartWindow ..> AnalysisResult : run_analysis 결과
-    ResultsWindow *-- ResultsTable
-    ResultsWindow *-- StackedBarChart
-    ResultsWindow ..> results_data
-    ResultsTable ..> images
-    ResultsWindow ..> AnalysisResult : 받음
-
-    class AnalysisResult {
-        <<dataclass>>
+    class SegmentRecorder {
+        +write(frame)
+        +cut() 조각 목록
+        +concat(segments, out_path)
     }
+
+    app *-- JobManager
+    JobManager o-- Job
+    app ..> runs
+    runs ..> Run
+    app ..> charts
+    app ..> results_data
+    RandomController --> RandomConveyor : 트랙바 값 · 부스러기
+    RandomController *-- SegmentRecorder
 ```
 
-- **검은 마름모**(`*--`)는 "부분으로 품고 있다"를 뜻한다. 결과 창이 닫히면 표와 그래프도 같이 사라진다.
+- `app` 은 클래스가 아니라 **Dash 앱을 만드는 함수와 콜백 모음**이다. 콜백은 "이 입력이 바뀌면 이 출력을 다시 만든다"는 규칙이다.
+  예를 들어 `update_results` 는 run·type·defect 선택이 바뀌면 요약·표·그래프를 다시 만든다.
+- `RandomController` 는 `run_analysis(controller=…)` 로 들어가 메인 반복문의 정해진 자리(창 만든 직후, 프레임 읽은 직후,
+  키 입력, 화면 보여 주기 직전)에서 불린다. 반복문 자체는 영상 파일 분석과 같다.
 
 ---
 
 ## 5. 프로그램 전체 흐름 (시퀀스 다이어그램)
 
-사용자가 `python main.py` 를 실행해서 결과를 보고 시작 화면으로 돌아오기까지.
+사용자가 `python main.py` 를 실행해서 결과를 보기까지.
 
 ```mermaid
 sequenceDiagram
     actor U as 사용자
-    participant M as main.py
-    participant S as StartWindow
+    participant B as 브라우저 (Dash 화면)
+    participant D as Dash 서버 (gui/app.py)
+    participant J as 분석 프로세스 (main.py --no-results)
     participant P as run_analysis()
-    participant F as results/ 파일
-    participant R as ResultsWindow
+    participant F as results/ · random_saves/
 
-    U->>M: python main.py
-    M->>S: 시작 화면 만들기
-    S-->>U: '기본 영상 분석' / '다른 영상 분석'
+    U->>D: python main.py
+    D-->>B: 시작 화면 열기
     alt 기본 영상 분석
-        U->>S: 버튼 클릭
-        S->>S: 영상 = conveyor_practice.mp4
+        U->>B: 버튼 클릭
     else 다른 영상 분석
-        U->>S: 버튼 클릭
-        S-->>U: 파일 고르는 창
-        U->>S: 영상 선택
+        U->>B: 파일 올리기 또는 경로 입력
+        B->>D: 파일 내용 → uploads/ 에 저장
+    else 무작위 영상 분석
+        U->>B: 버튼 클릭
     end
-    S->>S: 시작 화면 숨기기
-    S->>P: run_analysis(영상, csv 경로, 사진 폴더)
+    D->>J: 프로세스 시작 (--video 영상 / --random)
+    J->>P: run_analysis(영상 또는 RandomConveyor)
     loop 프레임마다 (6절)
         P->>F: 부품을 기록할 때 CSV 한 줄 + PNG 한 장
         P-->>U: OpenCV 분석 창 갱신
+        opt 무작위 영상
+            U->>P: 트랙바 / 좌클릭(부스러기) / s(저장)
+            P->>F: s → random_saves/무작위영상_{날짜}/ (.mp4 .csv frames/)
+        end
+    end
+    loop 0.8초마다
+        B->>D: poll (끝났나?)
     end
     Note over P: 영상 끝 / q / 창 닫기
-    P-->>S: AnalysisResult
-    S->>R: show_results(result)
-    R->>F: CSV 읽기, PNG 읽기
-    R-->>U: 표 + 사진 + 막대그래프
-    U->>R: type·defect 선택
-    R->>R: apply_filter() → 표·그래프 다시 그리기
-    U->>R: '시작 화면으로' 또는 창 닫기
-    R->>S: 시작 화면 다시 보이기
+    P->>F: run_info.json
+    J-->>D: 프로세스 종료
+    D-->>B: 결과 화면 주소로 이동
+    B->>D: update_results(run, type, defect)
+    D->>F: CSV 읽기
+    D-->>B: 표 + 사진(/files/…) + 막대그래프
+    U->>B: type·defect 선택
+    B->>D: update_results → 표·그래프 다시 만들기
 ```
 
-`python main.py --video 영상.mp4` 로 실행하면 시작 화면만 건너뛰고, 그 뒤 흐름(`run_analysis` → 결과 화면)은 같다.
+`python main.py --video 영상.mp4` 또는 `--random` 으로 실행하면 시작 화면 없이 같은 프로세스에서 바로 분석하고,
+끝나면 Dash 서버를 켜서 결과 화면을 연다.
+
+**poll 이 "끝남"을 계속 알려 주는 이유:** Dash 는 같은 콜백의 응답이 늦게 도착하면 오래된 응답을 버린다.
+서버가 "끝남"을 딱 한 번만 알려 주면 그 응답이 버려졌을 때 화면이 "분석 중"에 멈춘다(실제로 겪었다).
+그래서 "이 분석은 결과 화면으로 넘겼다"는 표시를 브라우저 쪽(`dcc.Store`)에 두고, 브라우저가 받을 때까지 계속 알려 준다.
 
 ---
 
@@ -635,20 +678,26 @@ flowchart TB
 깜빡이거나 흔들려도 결과가 튀지 않는다. 반대로 검출(`PartSegmenter`)과 판정(`classify`)은 기억이 없는 함수처럼
 동작하므로 따로 떼어 시험하기 쉽다.
 
-### gui (화면)
+### 무작위 영상 (inspector)
+
+| 모듈 | 핵심 | 입력 → 출력 | 상태(기억)를 갖나? |
+|---|---|---|---|
+| `random_video.py` | `RandomConveyor` | 트랙바 값·클릭 → 프레임 (VideoCapture 와 같은 `read()`) | **예**: 벨트 위 부품·부스러기 위치 |
+| `random_session.py` | `RandomController`, `SegmentRecorder`, `run_random` | 키·마우스·프레임 → 저장 폴더 | 예: 영상 조각 목록, 저장 목록 |
+
+### gui (Dash 화면)
 
 | 모듈 | 핵심 | 하는 일 |
 |---|---|---|
-| `start_window.py` | `StartWindow`, `show_results` | 버튼 두 개, 파일 고르기, 분석 시작, 결과 창 띄우기 |
-| `results_window.py` | `ResultsWindow` | 요약 + 조건 선택 줄 + 표 + 그래프를 한 창에 배치, 조건이 바뀌면 둘 다 갱신 |
-| `results_table.py` | `ResultsTable` | CSV 8열 + defect 옆 사진 열, 사진 클릭 → 원래 크기 |
-| `bar_chart.py` | `StackedBarChart` | 종류별 막대, 결함별 세로 누적, 범례, 마우스 올림 설명 |
-| `results_data.py` | `load_records`, `filter_records`, `count_matrix` | 화면 없이 데이터만 다룸 (CSV 읽기, 거르기, 세기) |
-| `images.py` | `load_photo` | PNG → 원하는 크기의 tkinter 사진 |
-| `theme.py` | 색·글꼴·순서 | 모든 화면이 같은 색과 순서를 쓰게 함 |
+| `app.py` | `create_app` | 시작 화면·결과 화면 레이아웃, 콜백(분석 시작, 진행 확인, 결과 갱신, 조건 초기화, 폴더 열기), 사진 주소 |
+| `jobs.py` | `JobManager`, `Job` | 분석을 별도 프로세스로 띄우고, 끝났는지·성공했는지 알려 줌 |
+| `runs.py` | `list_runs`, `load_run`, `Run` | `results/`, `random_saves/` 에서 분석 결과 목록 찾기 |
+| `charts.py` | `stacked_bar_figure` | 종류별 막대, 결함별 세로 누적, 범례, 마우스 올림 설명 (plotly) |
+| `results_data.py` | `load_records`, `filter_records`, `count_matrix` | 화면 없이 데이터만 다룸 (CSV 읽기, 거르기, 세기) — 버전 2 그대로 |
+| `theme.py` | 색·순서 | 모든 화면이 같은 색과 순서를 쓰게 함 |
 
-`results_data.py` 는 tkinter 를 전혀 쓰지 않는다. **"데이터 다루기"와 "그리기"를 나눈 것**이라, 조회 규칙을 바꿀 때
-화면 코드는 건드리지 않아도 된다.
+`results_data.py` 는 화면 라이브러리를 전혀 쓰지 않는다. **"데이터 다루기"와 "그리기"를 나눈 것**이라,
+tkinter 에서 Dash 로 바꿀 때 이 파일은 한 줄도 고치지 않았다.
 
 ---
 
@@ -663,8 +712,9 @@ flowchart TB
 5. **`inspector/counter.py`** — 8절 상태 그림을 보며 `update()` 를 읽는다. 짝짓기 → 상승 엣지 → missed 처리.
 6. **`inspector/classifier.py`** — 9절 판정 그림과 코드의 `if/elif` 가 1:1 로 대응한다.
 7. **`inspector/belt.py`, `marker.py`, `geometry.py`** — 짧은 보조 부품들.
-8. **`gui/start_window.py` → `gui/results_window.py`** — 5절 그림의 흐름대로.
-9. **`inspector/renderer.py`, `gui/bar_chart.py`, `gui/results_table.py`** — 그리기 코드. 동작 이해에는 필수가 아니다.
+8. **`gui/app.py` → `gui/jobs.py` → `gui/runs.py`** — 5절 그림의 흐름대로.
+9. **`inspector/random_video.py` → `inspector/random_session.py`** — 무작위 영상을 그리는 법, 트랙바·클릭·저장.
+10. **`inspector/renderer.py`, `gui/charts.py`** — 그리기 코드. 동작 이해에는 필수가 아니다.
 
 **고치고 싶을 때 어디를 보나**
 
@@ -672,6 +722,8 @@ flowchart TB
 |---|---|
 | 기준값(임계값, 면적, 분류 기준) 바꾸기 | `inspector/config.py` 의 `Config` 만 |
 | 새 불량 종류 추가 | `classifier.py` 판정 + `gui/theme.py` 의 `DEFECT_ORDER`, `DEFECT_COLORS` |
-| 조회 조건 추가 (예: result 로 거르기) | `results_data.filter_records()` + `results_window._build_top()` |
+| 조회 조건 추가 (예: result 로 거르기) | `results_data.filter_records()` + `gui/app.py` 의 `results_page()`·`update_results()` |
+| 무작위 영상의 부품 비율·불량 비율 | `inspector/random_video.py` 의 `PART_TYPES`, `DEFECT_PROB` |
+| 트랙바 범위·기본값 | `inspector/random_session.py` 의 `TB_NOISE`, `TB_BLUR`, `TB_SPEED` |
 | 저장 사진 모양 바꾸기 | `inspector/snapshot.py` 의 `save_snapshot()` |
 | 다른 기준선 위치 | `Config.line_x` (문제지는 320 고정) |

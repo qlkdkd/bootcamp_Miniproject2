@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-화면 공통 값 모듈 : 글꼴, 색, 종류·결함의 표시 순서.
+화면 공통 값 모듈 : 글꼴, 색, 종류·결함의 표시 순서. (Dash 화면과 plotly 그래프가 같이 쓴다)
 
 [결함 색을 정한 방법]
 결함 종류는 '무엇인가(정체)'를 구분하는 색이므로 범주형(categorical) 색을 쓴다.
@@ -8,8 +8,6 @@
   - 색은 '결함 종류'에 묶여 있고, 조건을 바꿔 막대가 줄어도 남은 막대의 색이 바뀌지 않는다.
   - 색만으로 구분하지 않도록 범례 + 막대 위 숫자 + 마우스 올림 설명 + 표(같은 데이터)를 같이 둔다.
 """
-
-import tkinter.font as tkfont
 
 TYPE_ORDER = ["DISC", "WASHER", "BLOCK", "ROD"]
 DEFECT_ORDER = ["NONE", "BROKEN", "NO_HOLE", "OVERSIZE"]     # 누적 막대에서 아래 → 위 순서
@@ -34,15 +32,4 @@ OK_INK = "#1f7a1f"           # 표의 OK 글자
 NG_INK = "#c0392b"           # 표의 NG 글자
 ACCENT = "#2a78d6"           # 버튼 강조
 
-
-def fonts():
-    """맑은 고딕을 기본으로 한 글꼴 묶음 (Tk 가 만들어진 뒤에 불러야 한다)."""
-    family = "Malgun Gothic" if "Malgun Gothic" in tkfont.families() else "TkDefaultFont"
-    return {
-        "title": (family, 20, "bold"),
-        "h2": (family, 13, "bold"),
-        "body": (family, 10),
-        "bold": (family, 10, "bold"),
-        "small": (family, 9),
-        "button": (family, 13, "bold"),
-    }
+FONT_FAMILY = "'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif"
