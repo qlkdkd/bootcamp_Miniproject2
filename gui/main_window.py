@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-메인 창 모듈 — 하나의 창 안에서 '시작 화면 → 분석 화면 → 결과 화면' 을 바꿔 가며 보여 준다.
+메인 창 모듈 — 하나의 창 안에서 '시작 화면 → 실시간 분석 화면(표·그래프도 실시간)' 을 바꿔 가며 보여 준다.
+지난 결과는 시작 화면의 '최근 결과'에서 결과 화면으로 다시 볼 수 있다.
   - MainWindow : QStackedWidget 에 세 화면을 겹쳐 두고, 신호(signal)를 받아 화면을 바꾼다.
   - STYLE      : 화면 공통 스타일 (색은 theme.py 와 같은 값)
 
   StartPage.video_chosen(경로) ─┐
-  StartPage.random_chosen() ────┼→ AnalysisPage 시작 ── finished(결과) ──→ ResultsPage.show_run(결과)
+  StartPage.random_chosen() ────┴→ AnalysisPage 시작 (부품마다 표·그래프 바로 갱신, 끝나도 그 화면에 남음)
   StartPage.run_chosen(run_id) ─────────────────────────────────────────→ ResultsPage.show_run(run_id)
-  ResultsPage.back() ───────────────────────────────────────────────────→ StartPage
+  AnalysisPage.back() / ResultsPage.back() ─────────────────────────────→ StartPage
 """
 
 import os
@@ -19,7 +20,6 @@ from inspector.random_session import start_random
 
 from .analysis_page import AnalysisPage
 from .results_page import ResultsPage
-from .runs import run_id_for_csv
 from .start_page import StartPage
 from .theme import ACCENT, FONT_FAMILY, GRID, NG_INK, OK_INK, PANEL, SURFACE, TEXT, TEXT_2
 
@@ -73,8 +73,8 @@ class MainWindow(QMainWindow):
         self.resize(1500, 860) # 창 사이즈
 
         self.start = StartPage(root, default_video) # 시작화면
-        self.analysis = AnalysisPage(sync=sync) # 분석 화면
-        self.results = ResultsPage(root) # 결과 화면
+        self.analysis = AnalysisPage(root, sync=sync) # 분석 화면 (실시간 표·그래프 포함)
+        self.results = ResultsPage(root) # 지난 결과 화면
         self.stack = QStackedWidget() 
         for page in (self.start, self.analysis, self.results):
             self.stack.addWidget(page)
@@ -85,6 +85,7 @@ class MainWindow(QMainWindow):
         self.start.random_chosen.connect(self.analyze_random) # 랜덤영상 분석
         self.start.run_chosen.connect(self.show_results) # 결과
         self.analysis.finished.connect(self._on_finished) # 끝내기
+        self.analysis.back.connect(self.show_start) # 뒤로
         self.results.back.connect(self.show_start) # 뒤로
 
     # -- 화면 바꾸기 -------------------------------------------------------------
@@ -124,10 +125,11 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("무작위 영상 분석 — 컨베이어 실시간 검사·계수")
 
     def _on_finished(self, result):
+        """분석이 끝나도 분석 화면에 그대로 남는다 (표·그래프는 이미 실시간으로 채워져 있음)."""
         if isinstance(result, Exception):                        # 분석 중 오류 (분석 화면이 이미 알림)
             self.show_start()
             return
-        self.show_results(run_id_for_csv(self.root, result.csv_path))
+        self.setWindowTitle("분석 완료 — 컨베이어 실시간 검사·계수")
 
     def closeEvent(self, event):
         """분석 도중 창을 닫아도 CSV·영상 파일을 제대로 닫고 끝낸다."""

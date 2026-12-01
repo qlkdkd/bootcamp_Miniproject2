@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-컨베이어 실시간 검사·계수 프로그램 — PyQt 판 (모듈 2 미니 프로젝트 + 추가 요구사항 1~3)
+컨베이어 실시간 검사·계수 프로그램 — PyQt 실시간 시각화 판 (모듈 2 미니 프로젝트 + 추가 요구사항 1~3)
 
 [실행]
     python main.py                                    # 프로그램 창: '기본 영상' / '다른 영상' / '무작위 영상' 분석
-    python main.py --video 다른영상.mp4                # 시작 화면 없이 바로 그 영상 분석 → 끝나면 결과 화면
-    python main.py --random                           # 시작 화면 없이 바로 무작위 영상 분석 → 끝나면 결과 화면
+    python main.py --video 다른영상.mp4                # 시작 화면 없이 바로 그 영상 분석 (표·그래프 실시간)
+    python main.py --random                           # 시작 화면 없이 바로 무작위 영상 분석
     python main.py --video 다른영상.mp4 --headless     # 창 없이 CSV·PNG 만 (점검용)
 
 [입력 방법이 여러 가지인 이유]
@@ -17,7 +17,7 @@
     main.py          이 파일: 실행 인자 해석, 프로그램 창(PyQt) 또는 바로 분석 시작
     inspector/       영상 처리 (기존 모듈 그대로) + pipeline.py(Analyzer: 한 프레임씩 분석) + snapshot.py(PNG 저장)
                      + random_video.py(무작위 영상 그리기) + random_session.py(저장)
-    gui/             PyQt 화면 (시작 화면, 분석 화면, 결과 화면: 표·사진·누적 막대그래프)
+    gui/             PyQt 화면 (시작 화면, 분석 화면: 영상 + 부품마다 바로 늘어나는 표·사진·누적 막대그래프, 지난 결과 화면)
     results/<영상이름>/              영상 분석 결과 CSV 와 frames/obj_00001.png …
     results/_random_live/            무작위 영상 분석 결과 (마지막 실행)
     random_saves/무작위영상_{날짜}/   무작위 영상에서 s 로 저장한 영상(.mp4)·분석(.csv)·사진
@@ -89,7 +89,7 @@ def main():
     win = MainWindow(HERE, DEFAULT_VIDEO, RESULTS_ROOT, SAVE_ROOT, sync=not args.no_sync, seed=args.seed,
                      save_video=args.save_video)
     win.show()
-    if args.video:                                             # 실행 인자로 바로 분석 → 끝나면 결과 화면
+    if args.video:                                             # 실행 인자로 바로 분석
         csv_path, frames_dir = out_paths(args)
         QTimer.singleShot(0, lambda: win.analyze_video(args.video, csv_path, frames_dir))
     elif args.random:

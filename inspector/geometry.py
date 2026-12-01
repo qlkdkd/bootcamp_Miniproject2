@@ -18,15 +18,16 @@ def fit_circle_diameter(contour, roi_shape):
     윤곽점은 '가장자리 픽셀의 중심'이라 실제 경계보다 0.5px 안쪽에 있으므로 지름에 1px 을 더한다
     (부품 치수를 픽셀 개수 기준으로 재는 것과 기준을 맞추기 위함).
     """
-    p = contour.reshape(-1, 2).astype(np.float64)
+    p = contour.reshape(-1, 2).astype(np.float64) # 윤곽선 float64로 변환
     h, w = roi_shape[:2]
-    keep = (p[:, 0] > 0) & (p[:, 0] < w - 1) & (p[:, 1] > 0) & (p[:, 1] < h - 1)
+    # 가로, 세로가 가질 수 있는 값만 가져오기
+    keep = (p[:, 0] > 0) & (p[:, 0] < w - 1) & (p[:, 1] > 0) & (p[:, 1] < h - 1) 
     p = p[keep]
     if len(p) < 10:
         return None
     x, y = p[:, 0], p[:, 1]
-    A = np.c_[2 * x, 2 * y, np.ones(len(x))]
-    a, b, c = np.linalg.lstsq(A, x * x + y * y, rcond=None)[0]
+    A = np.c_[2 * x, 2 * y, np.ones(len(x))] # 
+    a, b, c = np.linalg.lstsq(A, x * x + y * y, rcond=None)[0] # A의 n2 norm
     r = math.sqrt(max(c + a * a + b * b, 0.0))
     return 2.0 * r + 1.0
 

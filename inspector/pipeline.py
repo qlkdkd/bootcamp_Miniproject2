@@ -15,6 +15,7 @@
   3) 결과를 print 대신 AnalysisResult 로 돌려줌                                  — 결과 화면에 넘기기 위해
   4) [추가 요구사항 3] 영상 파일 대신 source(무작위 영상)를 넣을 수 있다. 처리 순서는 그대로다.
   5) 분석이 끝나면 요약(run_info.json)을 CSV 옆에 남긴다 — 결과 화면이 '중간에 종료' 등을 보여 준다.
+  6) 기록을 마친 부품을 new_records 로 알려 준다 — 분석 도중 부품 하나가 끝날 때마다 바로 표·그래프에 띄우기 위해.
 """
 
 import glob
@@ -122,7 +123,7 @@ class Analyzer:
         if not self.cap.isOpened():                                                 # 비디오 못 열면 종료
             raise FileNotFoundError(f"영상을 열 수 없습니다: {video_path}")
 
-        # 프레임 가져오기
+        # 영상 프레임 가져오기
         fps = self.cap.get(cv2.CAP_PROP_FPS) or 60.0
         if fps <= 1 or fps > 1000:
             fps = 60.0
@@ -146,12 +147,15 @@ class Analyzer:
         self.verbose = verbose
         self.frame_idx = -1
         self.done = False                         # 영상이 끝났는가
+        self.new_records = []                     # 바로 전 step() 에서 기록을 마친 부품들 (CSV 한 줄과 같은 dict 목록)
         self.result = None
 
     def step(self):
         """
         한 프레임 처리. 반환: 화면 이미지(BGR, 영상 + 오른쪽 패널 + 아래 띠) 또는 None.
         영상이 끝나면 self.done = True 가 되고 None 을 돌려준다.
+        이번 프레임에 기록(CSV 한 줄 + PNG 저장)을 마친 부품은 self.new_records 에 담긴다
+        → 분석 화면이 그 자리에서 바로 표·그래프에 더한다 (부품 하나 분석이 끝날 때마다 바로 시각화).
         """
         # 영상 끝나면 None 반환
         if self.done:
@@ -163,6 +167,7 @@ class Analyzer:
             self.done = True                      # 영상 끝
             return None
         self.frame_idx += 1                       # 첫 프레임 = 0
+        self.new_records = []                     # 이번 프레임에 기록(CSV 한 줄 + PNG)을 마친 부품들
         frame_idx, fps, cfg = self.frame_idx, self.fps, self.cfg # 프레임 인덱스, 프레임, 설정
 
         # 컨트롤러가 존재(무작위 영상일 경우)하면 프레임 기록
@@ -175,7 +180,7 @@ class Analyzer:
         # 벨트 분석 -> 부품 검출
         self.belt_loc.update(gray)                                          # 벨트 위치 갱신
         belt = self.belt_loc.band(gray.shape[0])
-        self.marker.update(gray, belt[0])                                   # 마커로 px→mm
+        self.marker.update(gray, belt[0])   # 마커로 px→mm
         dets = self.seg.detect(gray, belt, self.marker.white_level, self.marker.mm_per_px)   # 부품 검출·측정
         crossed = self.counter.update(dets)                                 # 추적 → 기준선을 넘은 부품
 
@@ -186,6 +191,8 @@ class Analyzer:
             # csv에 분석 결과 기록
             oid = self.logger.write(frame_idx, fps, res) 
             res.update(id=oid, frame=frame_idx, fps=fps)
+            row = dict(zip(CsvLogger.HEADER, self.logger.last_row))      # CSV 에 쓴 한 줄 그대로 (실시간 결과 화면용)
+            self.new_records.append(row)
             t.result = res
             self.recent.append(res) # 최근 프레임 목록에 res enque
             self.renderer.flash.append((frame_idx, t.cx, t.cy, oid)) # 분석 화면

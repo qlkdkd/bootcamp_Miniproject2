@@ -21,8 +21,9 @@ class CsvLogger:
 
     def write(self, frame_idx, fps, res):
         self.count += 1
-        self.w.writerow([self.count, frame_idx, f"{frame_idx / fps:.2f}", res["type"],
-                         f"{res['length_mm']:.1f}", f"{res['width_mm']:.1f}", res["result"], res["defect"]])
+        self.last_row = [self.count, frame_idx, f"{frame_idx / fps:.2f}", res["type"],
+                         f"{res['length_mm']:.1f}", f"{res['width_mm']:.1f}", res["result"], res["defect"]]
+        self.w.writerow(self.last_row)       # last_row: 방금 쓴 한 줄 (실시간 결과 화면이 CSV 와 똑같은 글자를 쓰도록)
         self.f.flush()
         return self.count
 

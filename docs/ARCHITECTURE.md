@@ -38,10 +38,12 @@
 4. `CrossingCounter` 가 부품을 추적하다가 기준선을 넘은 부품을 알려 준다.
 
 넘은 부품은 `classify()` 가 판정하고, `CsvLogger` 가 CSV 한 줄로, `save_snapshot()` 이 PNG 로 남긴다.
-`Renderer` 는 매 프레임 화면을 그리고, 분석 화면이 그것을 창 안에 보여 준다. 영상이 끝나면(또는 `q`)
-같은 창이 결과 화면으로 바뀌어 CSV 와 PNG 를 다시 읽어 표·사진·막대그래프로 보여 준다.
+`Renderer` 는 매 프레임 화면을 그리고, 분석 화면이 그것을 창 안에 보여 준다. 부품 하나의 기록이 끝나면
+`Analyzer.new_records` → 작업 스레드의 `recorded` 신호 → `ResultsView.add_rows()` 로 **같은 분석 화면의 표·그래프에 바로** 더한다.
+영상이 끝나면(또는 `q`) 표·그래프를 CSV 로 한 번 더 맞추고 그 화면에 그대로 남는다.
 
-> tkinter 판(버전 2)은 `v2-gui`, Dash 판은 `v3-dash` 브랜치에 있다. 이 문서는 버전 3(PyQt5 + 무작위 영상)을 설명한다.
+> tkinter 판(버전 2)은 `v2-gui`, Dash 판은 `v3-dash`, 결과를 끝난 뒤 보여 주던 PyQt 판은 `v3-qt` 브랜치에 있다.
+> 이 문서는 버전 3(PyQt5 + 무작위 영상 + 실시간 시각화)을 설명한다.
 
 ---
 
@@ -60,7 +62,7 @@
 flowchart TB
     subgraph L1["① 화면 층 (main.py, gui/)"]
         MAIN["main.py"]
-        GUI["MainWindow<br/>시작 · 분석 · 결과 화면"]
+        GUI["MainWindow<br/>시작 · 분석(실시간 표·그래프) · 지난 결과"]
         WK["AnalysisWorker<br/>(작업 스레드)"]
     end
     subgraph L2["② 흐름 층 (inspector/pipeline.py, random_session.py)"]
@@ -77,6 +79,7 @@ flowchart TB
     MAIN -->|"--headless: run_analysis()"| RUN
     GUI --> WK
     WK -->|"프레임마다"| RUN
+    RUN -.->|"new_records → recorded 신호<br/>(부품마다 표·그래프)"| GUI
     WK -->|"트랙바·클릭·s (프레임 사이)"| RND
     RND -->|"source, controller"| RUN
     RND --> RV
@@ -348,11 +351,13 @@ classDiagram
 
     class AnalysisPage {
         <<QWidget>>
+        +results : ResultsView (실시간)
         +start(title, an, ctl, conv)
         +stop(user, wait)
         +save() s
         +keyPressEvent() q / s
         +finished(AnalysisResult) 신호
+        +back() 신호
     }
 
     class AnalysisWorker {
@@ -360,7 +365,7 @@ classDiagram
         +send(명령, 값) 큐에 넣기
         +latest() (화면, 통계, frame)
         +run() 분석 반복문
-        +frame_ready / saved / done 신호
+        +frame_ready / recorded(list) / saved / done 신호
     }
 
     class VideoView {
@@ -369,11 +374,18 @@ classDiagram
         +clicked(x, y) 영상 좌표 신호
     }
 
-    class ResultsPage {
-        <<QWidget>>
-        +show_run(run_id)
+    class ResultsView {
+        +filter_bar, table, chart, shown : 위젯
+        +set_rows(rows, frames_dir) 통째로
+        +add_rows(rows) 한 줄씩 (실시간)
         +apply_filter()
         +reset_filter()
+    }
+
+    class ResultsPage {
+        <<QWidget>>
+        +view : ResultsView
+        +show_run(run_id)
         +open_folder()
         +back() 신호
     }
@@ -422,13 +434,16 @@ classDiagram
     MainWindow *-- ResultsPage
     AnalysisPage *-- VideoView
     AnalysisPage o-- AnalysisWorker
+    AnalysisPage *-- ResultsView
+    AnalysisWorker ..> ResultsView : recorded → add_rows
     AnalysisWorker --> Analyzer : step()
     AnalysisWorker --> RandomConveyor : 트랙바 값 · 부스러기
     AnalysisWorker --> RandomController : save()
     RandomController *-- SegmentRecorder
-    ResultsPage *-- StackedBarChart
+    ResultsPage *-- ResultsView
+    ResultsView *-- StackedBarChart
     ResultsPage ..> runs
-    ResultsPage ..> results_data
+    ResultsView ..> results_data
 
     class Analyzer {
         <<pipeline>>
@@ -455,7 +470,7 @@ sequenceDiagram
     participant W as AnalysisWorker (작업 스레드)
     participant P as Analyzer
     participant F as results/ · random_saves/
-    participant R as ResultsPage
+    participant V as ResultsView (분석 화면 안)
 
     U->>M: python main.py
     M-->>U: 시작 화면
@@ -476,8 +491,11 @@ sequenceDiagram
         W->>W: 큐에 쌓인 명령 처리 (트랙바, 클릭, s, q)
         W->>P: step()
         P->>F: 부품을 기록할 때 CSV 한 줄 + PNG 한 장
-        P-->>W: 화면 이미지
+        P-->>W: 화면 이미지 + new_records
         W-->>A: frame_ready → 창에 그리기, 개수 갱신
+        opt 이번 프레임에 기록을 마친 부품이 있으면
+            W-->>V: recorded(줄들) → 표에 한 줄 + 사진, 그래프 다시 그리기
+        end
     end
     opt 무작위 영상
         U->>A: 트랙바 / 영상 좌클릭 / s
@@ -487,17 +505,17 @@ sequenceDiagram
     Note over W: 영상 끝 / q / 분석 끝내기
     W->>P: finish() → CSV 닫기, run_info.json
     W-->>A: done(결과)
-    A->>M: finished(결과)
-    M->>R: show_run(결과) → 결과 화면으로
-    R->>F: CSV 읽기, PNG 읽기
-    R-->>U: 표 + 사진 + 막대그래프
-    U->>R: type·defect 선택
-    R->>R: apply_filter() → 표·그래프 다시 그리기
-    U->>R: '시작 화면으로'
-    R->>M: back() → 시작 화면
+    A->>F: CSV 다시 읽기
+    A->>V: set_rows(CSV) → 화면과 파일이 같게 한 번 더 맞춤
+    A->>M: finished(결과) → 화면은 그대로 (제목만 '분석 완료')
+    U->>V: type·defect 선택 (분석 도중에도 가능)
+    V->>V: apply_filter() → 표·그래프 다시 그리기
+    U->>A: '시작 화면으로'
+    A->>M: back() → 시작 화면
 ```
 
 `python main.py --video 영상.mp4` 또는 `--random` 으로 실행하면 시작 화면만 건너뛰고 바로 분석 화면에서 시작한다.
+지난 결과는 시작 화면의 '최근 결과'를 두 번 누르면 `ResultsPage` 가 같은 `ResultsView` 로 CSV 를 읽어 보여 준다.
 `--headless` 를 붙이면 창 없이 `run_analysis()` 가 `step()` 을 끝까지 반복한다.
 
 **작업 스레드를 쓰는 이유:** PyQt 는 창을 그리고 입력을 받는 이벤트 반복문이 메인 스레드에서 돈다.
@@ -547,7 +565,7 @@ sequenceDiagram
     loop 이번 프레임에 기록한 부품마다
         P->>N: save_snapshot(영상 부분, det, res)
     end
-    Note over P: 화면 이미지를 돌려줌 → 작업 스레드가 창에 넘기고 FPS 맞춰 기다림, 명령(q·s 등) 확인
+    Note over P: 화면 이미지 + new_records(기록 마친 부품) 를 돌려줌 → 작업 스레드가 창·표·그래프에 넘기고 FPS 맞춰 기다림, 명령(q·s 등) 확인
 ```
 
 **핵심 포인트**
@@ -726,10 +744,11 @@ flowchart TB
 
 | 모듈 | 핵심 | 하는 일 |
 |---|---|---|
-| `main_window.py` | `MainWindow`, `STYLE` | 세 화면을 한 창에 겹쳐 두고 신호를 받아 바꿈, 분석 중 창을 닫으면 파일을 닫고 끝냄 |
+| `main_window.py` | `MainWindow`, `STYLE` | 세 화면(시작·분석·지난 결과)을 한 창에 겹쳐 두고 신호를 받아 바꿈, 분석 중 창을 닫으면 파일을 닫고 끝냄 |
 | `start_page.py` | `StartPage` | 버튼 세 개, 파일 고르기, 최근 결과 목록 |
-| `analysis_page.py` | `AnalysisPage`, `AnalysisWorker`, `VideoView` | 작업 스레드로 실시간 분석·재생, 트랙바·클릭·`s`·`q` 를 명령으로 전달 |
-| `results_page.py` | `ResultsPage`, `PhotoDialog` | 결과 선택 + 조건 선택 + CSV 표(defect 옆 사진) + 그래프, 사진 크게 보기 |
+| `analysis_page.py` | `AnalysisPage`, `AnalysisWorker`, `VideoView` | 작업 스레드로 실시간 분석·재생, 기록 마친 부품을 `recorded` 로 표·그래프에 바로 전달, 트랙바·클릭·`s`·`q` 를 명령으로 전달 |
+| `results_view.py` | `ResultsView`, `PhotoDialog` | 조건 선택 + CSV 표(defect 옆 사진) + 그래프 묶음. `set_rows`(통째로) / `add_rows`(실시간 한 줄씩) |
+| `results_page.py` | `ResultsPage` | 지난 결과 선택 + 요약 + `ResultsView` |
 | `bar_chart.py` | `StackedBarChart` | 종류별 막대, 결함별 세로 누적, 범례, 마우스 올림 설명 (QPainter) |
 | `images.py` | `bgr_to_pixmap`, `load_pixmap` | numpy 이미지·PNG → QPixmap |
 | `runs.py` | `list_runs`, `load_run`, `Run` | `results/`, `random_saves/` 에서 분석 결과 목록 찾기 |
@@ -752,7 +771,7 @@ tkinter → Dash → PyQt 로 화면을 바꿀 때 이 파일들은 고치지 �
 5. **`inspector/counter.py`** — 8절 상태 그림을 보며 `update()` 를 읽는다. 짝짓기 → 상승 엣지 → missed 처리.
 6. **`inspector/classifier.py`** — 9절 판정 그림과 코드의 `if/elif` 가 1:1 로 대응한다.
 7. **`inspector/belt.py`, `marker.py`, `geometry.py`** — 짧은 보조 부품들.
-8. **`gui/main_window.py` → `gui/start_page.py` → `gui/analysis_page.py` → `gui/results_page.py`** — 5절 그림의 흐름대로.
+8. **`gui/main_window.py` → `gui/start_page.py` → `gui/analysis_page.py` → `gui/results_view.py`** — 5절 그림의 흐름대로.
 9. **`inspector/random_video.py` → `inspector/random_session.py`** — 무작위 영상을 그리는 법, 트랙바·클릭·저장.
 10. **`inspector/renderer.py`, `gui/bar_chart.py`** — 그리기 코드. 동작 이해에는 필수가 아니다.
 
@@ -762,7 +781,7 @@ tkinter → Dash → PyQt 로 화면을 바꿀 때 이 파일들은 고치지 �
 |---|---|
 | 기준값(임계값, 면적, 분류 기준) 바꾸기 | `inspector/config.py` 의 `Config` 만 |
 | 새 불량 종류 추가 | `classifier.py` 판정 + `gui/theme.py` 의 `DEFECT_ORDER`, `DEFECT_COLORS` |
-| 조회 조건 추가 (예: result 로 거르기) | `results_data.filter_records()` + `gui/results_page.py` 의 선택 상자·`apply_filter()` |
+| 조회 조건 추가 (예: result 로 거르기) | `results_data.filter_records()` + `gui/results_view.py` 의 선택 상자·`apply_filter()`·`add_rows()` |
 | 무작위 영상의 부품 비율·불량 비율 | `inspector/random_video.py` 의 `PART_TYPES`, `DEFECT_PROB` |
 | 트랙바 범위·기본값 | `inspector/random_session.py` 의 `TB_NOISE`, `TB_BLUR`, `TB_SPEED` (화면은 `gui/analysis_page.py`) |
 | 저장 사진 모양 바꾸기 | `inspector/snapshot.py` 의 `save_snapshot()` |

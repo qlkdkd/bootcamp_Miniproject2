@@ -36,7 +36,8 @@ class StartPage(QWidget):
 
         title = QLabel("컨베이어 실시간 검사·계수")
         title.setObjectName("title")
-        sub = QLabel("부품을 세고 종류·치수를 재서 OK/NG 를 판정합니다. 분석 화면은 이 창 안에서 실시간으로 재생됩니다.")
+        sub = QLabel("부품을 세고 종류·치수를 재서 OK/NG 를 판정합니다.  "
+                     "분석 영상이 재생되는 동안, 부품 하나의 분석이 끝날 때마다 결과 표와 그래프에 바로 나타납니다.")
         sub.setObjectName("muted")
         
         # 버튼 목록
@@ -75,7 +76,7 @@ class StartPage(QWidget):
             lay.addStretch(1)
             cards.addWidget(card, 1)
 
-        hint = QLabel("분석 화면에서  q  를 누르거나 '분석 끝내기'를 누르면 그때까지의 결과 화면으로 넘어갑니다.")
+        hint = QLabel("분석 화면에서  q  를 누르거나 '분석 끝내기'를 누르면 분석을 멈춥니다. 표·그래프는 남아 있어 계속 조회할 수 있습니다.")
         hint.setObjectName("accent")
 
         # 최근 결과(이전에 기록한 결과들 불러오는 버튼)
