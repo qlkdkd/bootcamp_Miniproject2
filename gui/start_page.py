@@ -38,7 +38,9 @@ class StartPage(QWidget):
         title.setObjectName("title")
         sub = QLabel("부품을 세고 종류·치수를 재서 OK/NG 를 판정합니다. 분석 화면은 이 창 안에서 실시간으로 재생됩니다.")
         sub.setObjectName("muted")
-
+        
+        # 버튼 목록
+        # 기본 영상 분석
         exists = os.path.exists(default_video)
         b_default = self._card_button("기본 영상 분석")
         b_default.setEnabled(exists)
@@ -46,11 +48,13 @@ class StartPage(QWidget):
         cap_default = QLabel(os.path.basename(default_video) if exists else "기본 영상을 찾을 수 없습니다")
         cap_default.setObjectName("muted" if exists else "error")
 
+        # 다른 영상 분석
         b_other = self._card_button("다른 영상 분석")
         b_other.clicked.connect(self.choose_video)
         cap_other = QLabel("파일을 골라 같은 방법으로 분석합니다")
         cap_other.setObjectName("muted")
 
+        # 무작위 영상 분석
         b_random = self._card_button("무작위 영상 분석")
         b_random.clicked.connect(self.random_chosen.emit)
         cap_random = QLabel("OpenCV 로 그린 무작위 영상을 분석합니다\n"
@@ -59,6 +63,7 @@ class StartPage(QWidget):
                             "· s: 영상·분석 저장 → random_saves/무작위영상_{날짜}/")
         cap_random.setObjectName("muted")
 
+        # 버튼 배치
         cards = QHBoxLayout()
         cards.setSpacing(16)
         for btn, cap in ((b_default, cap_default), (b_other, cap_other), (b_random, cap_random)):
@@ -73,6 +78,7 @@ class StartPage(QWidget):
         hint = QLabel("분석 화면에서  q  를 누르거나 '분석 끝내기'를 누르면 그때까지의 결과 화면으로 넘어갑니다.")
         hint.setObjectName("accent")
 
+        # 최근 결과(이전에 기록한 결과들 불러오는 버튼)
         recent_title = QLabel("최근 결과 (두 번 누르면 결과 화면)")
         recent_title.setObjectName("h2")
         self.recent = QListWidget()
@@ -113,7 +119,14 @@ class StartPage(QWidget):
             self.recent.addItem(it)
 
     def choose_video(self):
-        path, _ = QFileDialog.getOpenFileName(self, "분석할 영상 고르기",
-                                              os.path.dirname(os.path.abspath(self.default_video)), VIDEO_FILTER)
+        '''
+        분석할 영상 고르는 동작
+        '''
+        path, _ = QFileDialog.getOpenFileName(
+            self, 
+            "분석할 영상 고르기",
+            os.path.dirname(os.path.abspath(self.default_video)), 
+            VIDEO_FILTER
+        )
         if path:
             self.video_chosen.emit(path)

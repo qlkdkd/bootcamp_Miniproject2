@@ -23,6 +23,8 @@ from .runs import run_id_for_csv
 from .start_page import StartPage
 from .theme import ACCENT, FONT_FAMILY, GRID, NG_INK, OK_INK, PANEL, SURFACE, TEXT, TEXT_2
 
+
+'''스타일 변수 선언'''
 STYLE = f"""
 QWidget {{ font-family: '{FONT_FAMILY}'; font-size: 10pt; color: {TEXT}; }}
 QMainWindow, QStackedWidget > QWidget {{ background: {PANEL}; }}
@@ -58,35 +60,42 @@ QListWidget {{ background: {SURFACE}; border: 1px solid {GRID}; }}
 class MainWindow(QMainWindow):
     """시작·분석·결과 화면을 한 창에서 바꿔 가며 보여 준다."""
 
-    def __init__(self, root, default_video, results_root, save_root, sync=True, seed=None, save_video=None):
+    def __init__(
+            self, 
+            root, default_video, results_root, save_root, 
+            sync=True, seed=None, save_video=None
+    ):
         super().__init__()
         self.root, self.results_root, self.save_root = root, results_root, save_root
         self.seed, self.save_video = seed, save_video
-        self.setWindowTitle("컨베이어 실시간 검사·계수")
-        self.setStyleSheet(STYLE)
-        self.resize(1500, 860)
+        self.setWindowTitle("컨베이어 실시간 검사·계수") # 타이틀
+        self.setStyleSheet(STYLE) #스타일 불러오기
+        self.resize(1500, 860) # 창 사이즈
 
-        self.start = StartPage(root, default_video)
-        self.analysis = AnalysisPage(sync=sync)
-        self.results = ResultsPage(root)
-        self.stack = QStackedWidget()
+        self.start = StartPage(root, default_video) # 시작화면
+        self.analysis = AnalysisPage(sync=sync) # 분석 화면
+        self.results = ResultsPage(root) # 결과 화면
+        self.stack = QStackedWidget() 
         for page in (self.start, self.analysis, self.results):
             self.stack.addWidget(page)
         self.setCentralWidget(self.stack)
 
-        self.start.video_chosen.connect(self.analyze_video)
-        self.start.random_chosen.connect(self.analyze_random)
-        self.start.run_chosen.connect(self.show_results)
-        self.analysis.finished.connect(self._on_finished)
-        self.results.back.connect(self.show_start)
+        # 시작 화면에 각각의 화면들로 넘어가는 기능
+        self.start.video_chosen.connect(self.analyze_video) # 분석(기본/다른 비디오)
+        self.start.random_chosen.connect(self.analyze_random) # 랜덤영상 분석
+        self.start.run_chosen.connect(self.show_results) # 결과
+        self.analysis.finished.connect(self._on_finished) # 끝내기
+        self.results.back.connect(self.show_start) # 뒤로
 
     # -- 화면 바꾸기 -------------------------------------------------------------
     def show_start(self):
-        self.start.refresh()
+        '''시작 화면'''
+        self.start.refresh() 
         self.stack.setCurrentWidget(self.start)
         self.setWindowTitle("컨베이어 실시간 검사·계수")
 
     def show_results(self, run_id=None):
+        '''결과 화면'''
         self.results.show_run(run_id)
         self.stack.setCurrentWidget(self.results)
         self.setWindowTitle("검사 결과 — 컨베이어 실시간 검사·계수")
@@ -95,6 +104,8 @@ class MainWindow(QMainWindow):
         """영상 파일 분석 시작 (기본 영상, 다른 영상, --video 모두 여기로)."""
         if csv_path is None:
             csv_path, frames_dir = output_paths(video_path, self.results_root)
+
+        # 영상 분석 파이프라인 가져와서 분석 실행
         try:
             an = Analyzer(video_path, csv_path, frames_dir, always_view=True, save_video=self.save_video)
         except Exception as e:                                   # 영상을 못 여는 경우 등
@@ -106,6 +117,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("실시간 분석 — 컨베이어 실시간 검사·계수")
 
     def analyze_random(self):
+        '''무작위 영상 분석 가져오기'''
         an, ctl, conv = start_random(self.results_root, self.save_root, seed=self.seed, always_view=True)
         self.analysis.start("분석 중 : 무작위 영상", an, ctl, conv)
         self.stack.setCurrentWidget(self.analysis)

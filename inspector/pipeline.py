@@ -39,7 +39,8 @@ from .snapshot import save_snapshot
 
 @dataclass
 class AnalysisResult:
-    """분석 한 번의 결과 요약. 결과 화면(GUI)은 이것을 받아 CSV 와 사진을 읽는다."""
+    """분석 한 번의 결과 요약. 결과 화면(GUI)은 이것을 받아 CSV 와 사진을 읽는다.
+    - @dataclass: dataclasses 모듈의 dataclass 클래스를 상속"""
     video_path: str
     csv_path: str
     frames_dir: str
@@ -69,15 +70,25 @@ def _prepare_frames_dir(frames_dir):
         os.remove(old)
 
 
-RUN_INFO = "run_info.json"
+RUN_INFO = "run_info.json" # 실행 결과를 json 파일로 기록
 
 
 def write_run_info(result, extra=None):
-    """결과 요약을 CSV 와 같은 폴더의 run_info.json 으로 남긴다 (결과 화면에서 '중간에 종료' 등을 보여 주려고)."""
-    info = dict(video_path=result.video_path, csv_path=os.path.basename(result.csv_path),
-                frames_dir=os.path.relpath(result.frames_dir, os.path.dirname(os.path.abspath(result.csv_path))),
-                total=result.total, ok=result.ok, ng=result.ng, last_frame=result.last_frame,
-                stopped_by_user=result.stopped_by_user)
+    """결과 요약을 CSV 와 같은 폴더의 run_info.json 으로 남긴다 (결과 화면에서 '중간에 종료' 등을 보여 주려고).
+    - 결과 요약 json 열 구성
+        - 영상 경로
+        - csv 경로
+        - 프레임 경로
+        - 결과의 통과, 탈락, 마지막 프레임, 사용자가 영상을 멈췄는지의 여부"""
+    info = dict(
+        video_path=result.video_path, 
+        csv_path=os.path.basename(result.csv_path),
+        frames_dir=os.path.relpath(result.frames_dir, os.path.dirname(os.path.abspath(result.csv_path))),
+        total=result.total, ok=result.ok, ng=result.ng, last_frame=result.last_frame,
+        stopped_by_user=result.stopped_by_user
+    )
+
+    # 다른 정보(무작위 영상을 생성했는지, 어느 프레임에서 저장했는지 등)
     if extra:
         info.update(extra)
     path = os.path.join(os.path.dirname(os.path.abspath(result.csv_path)), RUN_INFO)
@@ -100,13 +111,18 @@ class Analyzer:
       save_video  : 결과 화면을 mp4 로 저장할 경로 (선택)
     """
 
-    def __init__(self, video_path, csv_path, frames_dir, source=None, controller=None, always_view=True,
-                 save_video=None, verbose=False):
-        self.cfg = cfg = Config()
-        self.video_path, self.csv_path, self.frames_dir = video_path, csv_path, frames_dir
+    def __init__(self, video_path, csv_path, frames_dir, 
+                 source=None, controller=None, always_view=True,
+                 save_video=None, verbose=False
+    ):
+        self.cfg = cfg = Config() # 설정
+        self.video_path, self.csv_path, self.frames_dir = video_path, csv_path, frames_dir # 저장 경로
+
         self.cap = source if source is not None else cv2.VideoCapture(video_path)   # 분석 비디오 연결
         if not self.cap.isOpened():                                                 # 비디오 못 열면 종료
             raise FileNotFoundError(f"영상을 열 수 없습니다: {video_path}")
+
+        # 프레임 가져오기
         fps = self.cap.get(cv2.CAP_PROP_FPS) or 60.0
         if fps <= 1 or fps > 1000:
             fps = 60.0
@@ -137,51 +153,65 @@ class Analyzer:
         한 프레임 처리. 반환: 화면 이미지(BGR, 영상 + 오른쪽 패널 + 아래 띠) 또는 None.
         영상이 끝나면 self.done = True 가 되고 None 을 돌려준다.
         """
+        # 영상 끝나면 None 반환
         if self.done:
             return None
+
+        # 영상 불러들이기
         ok, frame = self.cap.read()
         if not ok:
             self.done = True                      # 영상 끝
             return None
         self.frame_idx += 1                       # 첫 프레임 = 0
-        frame_idx, fps, cfg = self.frame_idx, self.fps, self.cfg
+        frame_idx, fps, cfg = self.frame_idx, self.fps, self.cfg # 프레임 인덱스, 프레임, 설정
+
+        # 컨트롤러가 존재(무작위 영상일 경우)하면 프레임 기록
         if self.ctl is not None and hasattr(self.ctl, "on_frame"):
             self.ctl.on_frame(frame, frame_idx)
         t0 = time.perf_counter()
         # 흑백 영상이므로 1채널 밝기만 쓴다 (OpenCV 시작 교안 3, 색공간 교안 4: 모양·크기·개수는 흑백으로 충분)
         gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
+        # 벨트 분석 -> 부품 검출
         self.belt_loc.update(gray)                                          # 벨트 위치 갱신
         belt = self.belt_loc.band(gray.shape[0])
         self.marker.update(gray, belt[0])                                   # 마커로 px→mm
         dets = self.seg.detect(gray, belt, self.marker.white_level, self.marker.mm_per_px)   # 부품 검출·측정
         crossed = self.counter.update(dets)                                 # 추적 → 기준선을 넘은 부품
 
-        recorded = []                                                       # 이번 프레임에 기록한 (track, 결과)
+        # 이번 프레임에 기록한 (track, 결과)
+        recorded = []                                                
         for t in sorted(crossed, key=lambda t: t.cx, reverse=True):         # 같은 프레임이면 먼저 넘은(더 오른쪽) 순
-            res = classify(t.samples, self.marker.mm_per_px, cfg)
-            oid = self.logger.write(frame_idx, fps, res)
+            res = classify(t.samples, self.marker.mm_per_px, cfg) # 영상 분석
+            # csv에 분석 결과 기록
+            oid = self.logger.write(frame_idx, fps, res) 
             res.update(id=oid, frame=frame_idx, fps=fps)
             t.result = res
-            self.recent.append(res)
-            self.renderer.flash.append((frame_idx, t.cx, t.cy, oid))
-            recorded.append((t, res))
+            self.recent.append(res) # 최근 프레임 목록에 res enque
+            self.renderer.flash.append((frame_idx, t.cx, t.cy, oid)) # 분석 화면
+            recorded.append((t, res)) # 결과(track, 결과)를 기록 리스트에 기록
+
+            # 결과 기록(열 값 갱신) -> stats 딕셔너리에
             self.stats["TOTAL"] += 1
             self.stats[res["result"]] += 1
             self.stats[res["type"]] += 1
             if res["result"] == "NG":
                 self.stats["NG_" + res["type"]] += 1
+
+            # 출력 여부가 True면 결과를 콘솔에 출력
             if self.verbose:
                 print(f"#{oid:3d} f{frame_idx:5d} {res['type']:6s} {res['length_mm']:5.1f} x "
                       f"{res['width_mm']:5.1f} {res['result']} {res['defect']}")
         proc_ms = (time.perf_counter() - t0) * 1000
 
+        # 추적한 물품 테두리 표시
         if not (self.always_view or self.save_video or recorded):
             return None
         view = self.renderer.draw(frame, belt, self.marker, self.seg, self.counter, self.stats, frame_idx, fps,
                                   proc_ms, self.recent)
         # 분석 완료한 부품의 프레임을 PNG 로 저장 (영상 부분만, 그 부품에 노란 표시)
         h, w = frame.shape[:2]
+        # recorded 리스트에 기록된 track과 결과를 png로 반환 -> 크기는 잘린 roi대로
         for t, res in recorded:
             save_snapshot(view[:h, :w], t.last_det, res, self.frames_dir)
         if self.save_video:
@@ -193,21 +223,31 @@ class Analyzer:
 
     def finish(self, stopped=False):
         """파일을 닫고 결과 요약을 만든다 (여러 번 불러도 한 번만 닫음). 반환: AnalysisResult"""
+        # 결과가 없지 않으면 그 결과를 반환
         if self.result is not None:
             return self.result
-        self.logger.close()                                                 # 어떤 경우에도 로그 파일 닫기
+
+        # 어떤 경우에도 로그 파일 닫기
+        self.logger.close()  
         self.cap.release()
         if self.writer is not None:
             self.writer.release()
-        self.result = AnalysisResult(video_path=self.video_path, csv_path=self.csv_path,
-                                     frames_dir=self.frames_dir, total=self.stats["TOTAL"], ok=self.stats["OK"],
-                                     ng=self.stats["NG"], last_frame=self.frame_idx,
-                                     stopped_by_user=bool(stopped and not self.done))
+
+        # 반환 결과(AnalysisResult 데이터클래스 객체)를 result 생성자변수에 저장
+        self.result = AnalysisResult(
+            video_path=self.video_path, csv_path=self.csv_path,
+            frames_dir=self.frames_dir, total=self.stats["TOTAL"], ok=self.stats["OK"],
+            ng=self.stats["NG"], last_frame=self.frame_idx,
+            stopped_by_user=bool(stopped and not self.done)
+        )
         write_run_info(self.result)
         return self.result
 
 
-def run_analysis(video_path, csv_path, frames_dir, save_video=None, verbose=False, source=None, controller=None):
+def run_analysis(
+        video_path, csv_path, frames_dir, 
+        save_video=None, verbose=False, source=None, controller=None
+):
     """화면 없이 영상 하나를 처음부터 끝까지 최대 속도로 분석한다 (--headless, 점검용)."""
     an = Analyzer(video_path, csv_path, frames_dir, source=source, controller=controller, always_view=False,
                   save_video=save_video, verbose=verbose)

@@ -81,7 +81,7 @@ def main():
 
     from PyQt5.QtCore import Qt, QTimer
     from PyQt5.QtWidgets import QApplication
-    from gui.main_window import MainWindow
+    from gui.main_window import MainWindow # 메인화면 불러오기
 
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)   # Windows 화면 배율(125%, 150%)에서 흐리지 않게
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
