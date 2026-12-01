@@ -347,6 +347,7 @@ class AnalysisPage(QWidget):
 
     # -- 작업 스레드에서 온 것 ------------------------------------------------------
     def _on_frame(self):
+        '''프레임 담당'''
         if self.worker is None:
             return
         item = self.worker.latest()
@@ -357,6 +358,7 @@ class AnalysisPage(QWidget):
         self._show_counts(stats, frame_idx)
 
     def _show_counts(self, st, frame_idx):
+        '''무엇을 분석했는지 표시'''
         self.summary.setText(f"전체 {st['TOTAL']} &nbsp; <span style='color:{OK_INK}'>OK {st['OK']}</span>"
                              f" &nbsp; <span style='color:{NG_INK}'>NG {st['NG']}</span>")
         f = max(frame_idx, 0)
@@ -367,9 +369,11 @@ class AnalysisPage(QWidget):
             self.progress.setText(f"frame {f}   ({f / self.fps:.1f}s)" + ("  · 벨트 정지" if stopped else ""))
 
     def _on_saved(self, out_dir, n, frame_idx):
+        '''저장'''
         self.save_msg.setText(f"저장함: {os.path.basename(out_dir)}  (.mp4 .csv, frame 0~{frame_idx}, {n}개)")
 
     def _on_done(self, result):
+        '''분석 끝'''
         worker, self.worker = self.worker, None
         if worker is not None:
             worker.wait()

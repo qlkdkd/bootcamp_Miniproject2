@@ -43,20 +43,20 @@ class StartPage(QWidget):
         # 버튼 목록
         # 기본 영상 분석
         exists = os.path.exists(default_video)
-        b_default = self._card_button("기본 영상 분석")
+        b_default = self._card_button("기본 영상 분석(처음 주어진 영상)")
         b_default.setEnabled(exists)
         b_default.clicked.connect(lambda: self.video_chosen.emit(self.default_video))
         cap_default = QLabel(os.path.basename(default_video) if exists else "기본 영상을 찾을 수 없습니다")
         cap_default.setObjectName("muted" if exists else "error")
 
         # 다른 영상 분석
-        b_other = self._card_button("다른 영상 분석")
+        b_other = self._card_button("사용자 지정 영상 분석\n(파일 경로에서 직접 업로드)")
         b_other.clicked.connect(self.choose_video)
         cap_other = QLabel("파일을 골라 같은 방법으로 분석합니다")
         cap_other.setObjectName("muted")
 
         # 무작위 영상 분석
-        b_random = self._card_button("무작위 영상 분석")
+        b_random = self._card_button("무작위 영상 시뮬레이션 분석\n(OpenCV로 무작위로 생성됨)")
         b_random.clicked.connect(self.random_chosen.emit)
         cap_random = QLabel("OpenCV 로 그린 무작위 영상을 분석합니다\n"
                             "· 트랙바: Noise / Blur / Speed (0 = 정지)\n"
